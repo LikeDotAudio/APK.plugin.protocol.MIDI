@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+"""
+MIDI Tester Script for APK.audio
+Tests the rust backend (oamidiengine_rs) MIDI engine.
+"""
+import sys
+import os
+import time
+import argparse
+
+# THE NODE ROOT IS FOUND, NOT COUNTED, for the reason `Protocol-RS232/SERIAL.py`
+# spells out above its own `_node_root()`: this crate has moved three times, a
+# hard-coded parent count was wrong after two of them, and it SAID NOTHING
+# either time -- `sys.path.insert` of a directory that is not there does not
+# raise, it just adds a path nothing is under.
+#
+# THE COUNT WAS WRONG WHEN THIS WAS WRITTEN, and in the direction that hides it.
+# The comment here said `APK:DOCKERS/APK:BareMetal/` was three parents up and
+# held `Core/`. Three parents up is `APK:DOCKERS/APK:BareMetal/SRC/`, which is a
+# different directory that ALSO holds a `Core/` -- so the insert was right and
+# the sentence explaining it was wrong, which is the worst version of this
+# defect: the next person to move this file recounts against the sentence.
+# PLAN-910.03; PLAN-861.02 swept the dead `backend/` level out of it and left
+# the arithmetic as it found it.
+#
+# The markers are `Cargo.toml` beside `contracts/` -- the workspace root and the
+# shared-types crate, the two things a group folder never carries -- so this
+# finds `SRC/` at whatever depth this crate sits tomorrow. Bounded at five
+# levels so a copy of this file dropped outside the node fails as a missing
+# engine rather than climbing to `/`.
+from pathlib import Path as _Path
+
+
+def _node_root(start):
+    directory = start
+    for _ in range(5):
+        parent = directory.parent
+        if parent == directory:
+            break
+        directory = parent
+        if (directory / "Cargo.toml").is_file() and (directory / "contracts").is_dir():
+            return directory
+    # Not found: the pre-2026-09-10 meaning, so a node this cannot recognise
+    # fails exactly the way it always did rather than in some new place.
+    return start.parents[3]
+
+
+_NODE_ROOT = _node_root(_Path(__file__).resolve())
+sys.path.insert(0, str(_NODE_ROOT))
+
+# WHY THIS PRINTS INSTEAD OF PASSING. `except ImportError: pass  # Will handle
+# gracefully below` is what turned a wrong path into a quiet no-op: the two
+# imports are separate facts and one `pass` covered both, so a missing engine
+# and a missing `Core` were the same silence. They are reported separately now,
+# on STDERR -- every consumer of this script reads stdout, and the outcome, the
+# listing and the exit code are all unchanged by a note on the other stream.
+#
+# `Core.oaRustCore` IS EXPECTED TO MISS ON A SOURCE CHECKOUT and that is not a
+# fault: it is the compiled extension the APK:BareMetal image builds, nothing in
+# this file uses it, and `main()` needs only `oamidiengine_rs`. It is imported
+# for the same reason it always was -- to fail here, where the path can be
+# named, rather than somewhere with less to say.
+for _module, _importer in (
+    ("Core.oaRustCore", lambda: __import__("Core.oaRustCore", fromlist=["oaRustCore"])),
+    ("oamidiengine_rs", lambda: __import__("oamidiengine_rs")),
+):
+    try:
+        _importer()
+    except ImportError as _err:
+        print(f"\u2139 [MIDI] {_module} is not importable from {_NODE_ROOT}: {_err}",
+              file=sys.stderr)
+
+# Inline comment: Logic for main
+def main():
+    ap = argparse.ArgumentParser(prog="midi_tester")
+    ap.add_argument("action", nargs="?", default="daemon", choices=["list", "listen", "publish", "daemon"])
+    ap.add_argument("--port", type=int, default=0, help="Port index to listen to")
+    arguments = ap.parse_args()
+
+    try:
+        import oamidiengine_rs
+        engine = oamidiengine_rs.MidiEngine()
+        print("🔧 [MIDI] Using Rust backend (oamidiengine_rs)")
+    except ImportError as e:
+        print(f"❌ [MIDI] Could not import Rust MIDI backend: {e}")
+        sys.exit(1)
+
+    print("\n🔎 [MIDI] Inputs:")
+    inputs = engine.list_inputs()
+    for i, name in enumerate(inputs):
+        print(f"   [{i}] {name}")
+
+    print("\n🔎 [MIDI] Outputs:")
+    outputs = engine.list_outputs()
+    for i, name in enumerate(outputs):
+        print(f"   [{i}] {name}")
+
+    if arguments.action == "publish":
+        print("\n🚀 [MIDI-MQTT] Publishing discovered devices to MQTT...")
+        import configparser
+        configuration = configparser.ConfigParser()
+        ini_path = os.path.join(os.path.dirname(__file__), "..", "config.ini")
+        configuration.read(ini_path)
+        base_topic = configuration.get("midi", "topic_device", fallback="APK.audio/System/Protocols/midi/Device")
+        
+        try:
+            engine.publish_devices_mqtt("127.0.0.1", 1883, base_topic)
+            print("✅ [MIDI-MQTT] Publish complete!")
+        except Exception as e:
+            print(f"❌ [MIDI-MQTT] Publish failed: {e}")
+        
+        sys.exit(0)
+
+    if arguments.action == "listen":
+        if not inputs:
+            print("\n❌ No inputs to listen to.")
+            sys.exit(1)
+        
+        if arguments.port >= len(inputs):
+            print(f"\n❌ Port index {arguments.port} is out of range.")
+            sys.exit(1)
+
+        print(f"\n🎧 [MIDI] Opening input port {arguments.port} ({inputs[arguments.port]})...")
+        engine.open_input(arguments.port)
+        
+        print("   Listening for events... (Press Ctrl+C to stop)")
+        try:
+            while True:
+                events = engine.get_buffered_events()
+                for event in events:
+                    print(f"   📥 [MIDI IN] timestamp: {event['timestamp']}, data: {list(event['data'])}")
+                time.sleep(0.01)
+        except KeyboardInterrupt:
+            print("\n🛑 Stopped listening.")
+        finally:
+            engine.close()
+
+    if arguments.action == "daemon":
+        if not inputs:
+            print("\n❌ No inputs to listen to.")
+            sys.exit(1)
+        
+        if arguments.port >= len(inputs):
+            print(f"\n❌ Port index {arguments.port} is out of range.")
+            sys.exit(1)
+
+        import configparser
+        import json
+        try:
+            import paho.mqtt.client as mqtt
+            from paho.mqtt.enums import CallbackAPIVersion
+        except ImportError:
+            print("❌ Please install paho-mqtt: pip install paho-mqtt")
+            sys.exit(1)
+
+        # Auto-detect physical port if user didn't explicitly specify one
+        target_port = arguments.port
+        if len(sys.argv) == 1 and len(inputs) > 1 and "Through" in inputs[0]:
+            target_port = 1
+
+        configuration = configparser.ConfigParser()
+        ini_path = os.path.join(os.path.dirname(__file__), "..", "config.ini")
+        configuration.read(ini_path)
+        base_topic = configuration.get("midi", "topic_device", fallback="APK.audio/System/Protocols/midi/Device")
+
+        client = mqtt.Client(callback_api_version=CallbackAPIVersion.VERSION2, client_id=f"midi-tester-{os.getpid()}")
+        client.connect("127.0.0.1", 1883, 60)
+        client.loop_start()
+
+        print(f"\n🎧 [MIDI DAEMON] Opening input port {target_port} ({inputs[target_port]})...")
+        engine.open_input(target_port)
+        
+        print(f"   Listening for events and publishing to {base_topic}/Input/Dev{target_port}/... (Press Ctrl+C to stop)")
+        try:
+            while True:
+                events = engine.get_buffered_events()
+                for event in events:
+                    message_bytes = list(event['data'])
+                    if len(message_bytes) >= 1:
+                        status = message_bytes[0]
+                        channel = (status & 0x0F) + 1
+                        command = status & 0xF0
+                        
+                        data1 = message_bytes[1] if len(message_bytes) > 1 else 0
+                        data2 = message_bytes[2] if len(message_bytes) > 2 else 0
+                        
+                        subtopic = ""
+                        payload_value = 0
+                        
+                        if command == 128:
+                            subtopic = f"Channel{channel}/Note/{data1}"
+                            payload_value = 0
+                        elif command == 144:
+                            subtopic = f"Channel{channel}/Note/{data1}"
+                            payload_value = data2
+                        elif command == 176:
+                            subtopic = f"Channel{channel}/ControlChange/{data1}"
+                            payload_value = data2
+                        elif command == 192:
+                            subtopic = f"Channel{channel}/ProgramChange"
+                            payload_value = data1
+                        elif command == 224:
+                            subtopic = f"Channel{channel}/PitchBend"
+                            payload_value = (data2 << 7) | data1
+                        else:
+                            subtopic = f"Channel{channel}/Raw/{command}"
+                            payload_value = data1
+                            
+                        print(f"   📥 [MIDI IN] raw: {message_bytes}")
+                        topic = f"{base_topic}/Input/Dev{target_port}/{subtopic}"
+                        print(f"   📡 [MQTT PUB] {topic} = {payload_value}")
+                        client.publish(topic, str(payload_value))
+                time.sleep(0.01)
+        except KeyboardInterrupt:
+            print("\n🛑 Stopped listening.")
+        finally:
+            engine.close()
+            client.loop_stop()
+            client.disconnect()
+
+if __name__ == "__main__":
+    main()

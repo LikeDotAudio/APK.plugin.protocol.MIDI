@@ -1,0 +1,87 @@
+{
+  "midi_Console": {
+    "type": "OcaBin",
+    "id": "50.100.27.1",
+    "geometry": {
+      "anchor": "NSEW"
+    },
+    "behavior": {
+      "overflow_ns": "auto",
+      "overflow_ew": "auto",
+      "fluid_ew": true
+    },
+    "description": {
+      "En": "MIDI port — ${model}",
+      "Fr": "MIDI port — ${model}",
+      "De": "MIDI port — ${model}",
+      "Es": "MIDI port — ${model}"
+    },
+    "blocks": {
+      "Identity": {
+        "type": "OcaBlock",
+        "description": {
+          "En": "MIDI port",
+          "Fr": "Identité",
+          "De": "Identität",
+          "Es": "Identidad",
+          "show_label": true
+        },
+        "layout_columns": 2,
+        "layout": {
+          "pady": 4,
+          "sticky": "nsew"
+        },
+        "fields": {
+          "port": {
+            "type": "_TextInput",
+            "label": {
+              "En": "Port",
+              "Fr": "Port",
+              "De": "Port",
+              "Es": "Port"
+            },
+            "value_default": "---",
+            "device_state": "port",
+            "read_only": true,
+            "layout": {
+              "width": "100%",
+              "font": 13
+            }
+          },
+          "name": {
+            "type": "_TextInput",
+            "label": {
+              "En": "Name",
+              "Fr": "Name",
+              "De": "Name",
+              "Es": "Name"
+            },
+            "value_default": "---",
+            "device_state": "name",
+            "read_only": true,
+            "layout": {
+              "width": "100%",
+              "font": 13
+            }
+          },
+          "direction": {
+            "type": "_TextInput",
+            "label": {
+              "En": "Direction",
+              "Fr": "Direction",
+              "De": "Direction",
+              "Es": "Direction"
+            },
+            "value_default": "---",
+            "device_state": "direction",
+            "read_only": true,
+            "layout": {
+              "width": "100%",
+              "font": 13
+            }
+          }
+        }
+      }
+    }
+  }
+}
