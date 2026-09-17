@@ -61,7 +61,11 @@ fn output_message(topic: &str, payload: &str) -> Option<(usize, Vec<u8>, u8)> {
 }
 
 fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
-    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+    // TWO WORKERS, NOT ONE PER CORE. The bridge is one receive loop and one
+    // port supervisor that wakes every five seconds; the default builder gave it
+    // a worker per core of whatever host it lands on (twelve here), each a
+    // thread that exists to wait. PLAN-3319.01.
+    let runtime = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
         Ok(runtime) => runtime,
         Err(why) => {
             eprintln!("🛑 [MIDI] no tokio runtime: {why}");

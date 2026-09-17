@@ -56,9 +56,25 @@ pub fn enumerate_ports() -> Result<MidiPorts, String> {
     let midi_in = MidiInput::new("APK.audio MIDI Input List").map_err(|e| e.to_string())?;
     let midi_out = midir::MidiOutput::new("APK.audio MIDI Output List").map_err(|e| e.to_string())?;
     Ok(MidiPorts {
-        inputs: midi_in.ports().iter().filter_map(|p| midi_in.port_name(p).ok()).collect(),
-        outputs: midi_out.ports().iter().filter_map(|p| midi_out.port_name(p).ok()).collect(),
+        inputs: midi_in.ports().iter().filter_map(|p| midi_in.port_name(p).ok())
+            .filter(|name| !is_own_port(name)).collect(),
+        outputs: midi_out.ports().iter().filter_map(|p| midi_out.port_name(p).ok())
+            .filter(|name| !is_own_port(name)).collect(),
     })
+}
+
+/// A port this agent opened itself, and therefore not a device.
+///
+/// ON ALSA EVERY CONNECTION IS A SEQUENCER CLIENT WITH A PORT OF ITS OWN, and
+/// the next enumeration lists it beside the hardware. The supervisor took each
+/// one for a newly plugged-in device, attached to it — which opened another
+/// client — and so the port set CHANGED ON EVERY PASS: 1, 2, 3 … 16 ports, a
+/// feedback loop of the bridge listening to itself, and a device publish per
+/// pass. Measured on 2026-09-17 (PLAN-3319.01): sixteen `APK.audio MIDI Output
+/// n` "devices" on a bench with nothing plugged in. Every client this crate
+/// opens is named `APK.audio MIDI …`, so that prefix is what is left out.
+pub fn is_own_port(name: &str) -> bool {
+    name.starts_with("APK.audio MIDI ")
 }
 
 /// Run a synchronous platform call without holding a tokio worker hostage.
@@ -519,6 +535,16 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
+
+    /// The agent's own sequencer clients are not devices; hardware and the
+    /// kernel's through port are. PLAN-3319.01.
+    #[test]
+    fn the_agents_own_clients_are_not_enumerated_as_devices() {
+        assert!(is_own_port("APK.audio MIDI Output 0:APK.audio-Output-Connection-0 129:0"));
+        assert!(is_own_port("APK.audio MIDI Input 3:APK.audio-Input-Connection-3 133:0"));
+        assert!(!is_own_port("Midi Through:Midi Through Port-0 14:0"));
+        assert!(!is_own_port("Launchpad X:Launchpad X LPX DAW In 20:0"));
+    }
 
     /// A scripted platform: the answers `enumerate` will give, in order, and a
     /// record of every port set `attach` was handed.

@@ -107,11 +107,26 @@ pub fn publish_devices_mqtt(
     }
     
     let (client, mut connection) = Client::new(mqttoptions, 10);
-    
+
+    // THE DRAIN MUST END WHEN THIS FUNCTION DOES. `drain` runs for as long as
+    // its iterator yields, and a rumqttc event loop never stops yielding: it
+    // holds a sender to its own request queue, so dropping `client` does not
+    // close it, and a connection the broker drops is simply reconnected. Every
+    // call used to leave one of these behind, all sharing the client id
+    // `apkaudio-midi-scanner` — and a broker that sees a second client with the
+    // same id closes the first, which reconnects and closes the second. Sixteen
+    // of them were measured on 2026-09-17 (PLAN-3319.01) taking turns about 126
+    // times a second on Storage-Broker: 1.3 % of a core in this container for
+    // a publish that had finished hours before. `finished` is raised after the
+    // flush below and the disconnect's own event is what lets the loop see it.
+    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let running = finished.clone();
     std::thread::spawn(move || {
         apkaudio_contracts::broker_backoff::drain(
             "midi",
-            connection.iter(),
+            connection
+                .iter()
+                .take_while(move |_| !running.load(std::sync::atomic::Ordering::Relaxed)),
             |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
             |_| {},
         );
@@ -182,6 +197,8 @@ pub fn publish_devices_mqtt(
     
     // allow a brief moment for flush before dropping client
     std::thread::sleep(Duration::from_millis(500));
+    finished.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = client.disconnect();
     Ok(())
 }
 
