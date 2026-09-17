@@ -1,0 +1,35 @@
+# APK:plugin:MIDI — the MIDI bridge (ports <-> MQTT), one container.
+#     COMPOSE_PROFILES=control docker compose -f 'APK:PODS/POD:APK/APK:plugin:MIDI/Docker/docker-compose.yml' up -d --build
+# Normally started with the other plugins, by node role (see APK:plugins:Build):
+#     COMPOSE_PROFILES=instruments,control docker compose -f 'APK:PODS/POD:APK/APK:plugins:Build/Docker/docker-compose.yml' up -d
+# The image, the capability floor, the broker variables and the healthcheck are
+# the base service in APK:plugins:Build/Docker/plugin-base.yml; this file says
+# only what is THIS plugin's. No bind mounts, so no `bind:` sub-key to carry.
+
+# ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
+name: apk-audio
+
+services:
+  midi:
+    extends:
+      file: "../../APK:plugins:Build/Docker/plugin-base.yml"
+      service: plugin-bridge
+    container_name: Plugin-MIDI
+    command: ["apk-midi"]
+    # `control`, with OSC and AES70: a MIDI surface is a control surface. The
+    # audit's sketch put it under `sound`, which is the WebRTC sound-card pair.
+    profiles: [control]
+    # THE ALSA SEQUENCER, and only this container's. midir opens /dev/snd/seq;
+    # the node's orchestrator held this device for the web API's process until
+    # PLAN-3316.01. No network need beyond the broker, so bridge networking.
+    devices:
+      - /dev/snd:/dev/snd
+    group_add: [audio]
+
+volumes:
+  # LOGGER STORAGE — owned by DATABSE:volume:Log STORAGE, which is up first.
+  apk-audio-logs:
+    name: apk-audio-logs
+    external: true
+  mac-lookup-cache:
+    name: apk-audio-mac-lookup-cache
