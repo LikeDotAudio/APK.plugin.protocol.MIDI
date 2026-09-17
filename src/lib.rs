@@ -61,6 +61,32 @@ pub fn enumerate_ports() -> Result<MidiPorts, String> {
     })
 }
 
+/// Run a synchronous platform call without holding a tokio worker hostage.
+///
+/// `enumerate_ports` and `attach` are ALSA sequencer FFI -- opening a client,
+/// walking the port list, connecting -- and the supervisor calls them from an
+/// `async fn` the orchestrator spawns on the same multi-thread runtime as
+/// `axum::serve`. A sequencer that is slow to answer took one of that pool's
+/// workers for as long as it took. PLAN-3317.01.
+///
+/// `block_in_place` AND NOT `spawn_blocking`, because `attach` borrows `self`
+/// and the connections it builds are stored behind that borrow; a
+/// `spawn_blocking` closure must be `'static`, which would mean an
+/// `Arc<MidiAgent>` in the public signature for the sake of one call. On a
+/// multi-thread runtime `block_in_place` hands this worker's other tasks to a
+/// fresh one before blocking, which is the property wanted. On a current-thread
+/// runtime it panics, and there is no other worker to protect, so the call just
+/// runs.
+fn off_the_worker<T>(call: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(call)
+        }
+        _ => call(),
+    }
+}
+
 pub struct MidiAgent {
     pub target_port_name: Option<String>,
     // Hold onto the input connections to keep them alive
@@ -118,8 +144,8 @@ impl MidiAgent {
     {
         self.supervise(
             tx,
-            enumerate_ports,
-            |ports: &MidiPorts, tx: &mpsc::Sender<MidiEvent>| self.attach(ports, tx),
+            || off_the_worker(enumerate_ports),
+            |ports: &MidiPorts, tx: &mpsc::Sender<MidiEvent>| off_the_worker(|| self.attach(ports, tx)),
             on_change,
         )
         .await
@@ -400,8 +426,12 @@ impl MidiAgent {
         let outputs = out_connections.iter().filter(|slot| slot.is_some()).count();
         // Both assignments drop the previous connections. No `await` is reached
         // while either lock is held, and neither guard outlives this function.
-        *self._conn_in.lock().map_err(|e| e.to_string())? = connections;
-        *self.conn_out.lock().map_err(|e| e.to_string())? = out_connections;
+        //
+        // A POISONED LOCK IS TAKEN ANYWAY -- see `send` for why that is safe.
+        // Refusing it here was the input-side twin of `send`'s unwrap: every
+        // later pass would fail to attach, for the life of the process.
+        *self._conn_in.lock().unwrap_or_else(|p| p.into_inner()) = connections;
+        *self.conn_out.lock().unwrap_or_else(|p| p.into_inner()) = out_connections;
         Ok((inputs, outputs))
     }
 
@@ -417,8 +447,15 @@ impl MidiAgent {
     /// guard PASSED for an in-range index and the wrong instrument played.
     /// Saying which index had nothing behind it is what makes a mis-addressed
     /// `Note On` findable. PLAN-1102.01 step 3.
+    ///
+    /// A POISONED LOCK DOES NOT END MIDI OUTPUT. It was an `unwrap` on the lock, so
+    /// one panic anywhere while this vector was held turned every later `send`
+    /// into a panic too -- output dead until a restart. Nothing here can be
+    /// left half-written: the vector is only ever replaced whole by `attach`,
+    /// and a connection whose `send` panicked is at worst a connection whose
+    /// next `send` errors, which this function already reports. PLAN-3317.01.
     pub fn send(&self, port_index: usize, data: &[u8]) -> Result<(), Box<dyn Error + Send + Sync>> {
-        let mut out_lock = self.conn_out.lock().unwrap();
+        let mut out_lock = self.conn_out.lock().unwrap_or_else(|p| p.into_inner());
         let slots = out_lock.len();
         let Some(Some(connection)) = out_lock.get_mut(port_index) else {
             return Err(format!(
@@ -718,5 +755,36 @@ mod tests {
         let text = err.to_string();
         assert!(text.contains("Dev2"), "{text}");
         assert!(text.contains("not attached"), "{text}");
+    }
+
+    /// A panic while the output lock was held does not turn every later
+    /// `send` into a panic. PLAN-3317.01.
+    #[test]
+    fn a_poisoned_output_lock_does_not_end_midi_output() {
+        let agent = MidiAgent::new(None);
+        let conn_out = agent.conn_out.clone();
+        let _ = std::thread::spawn(move || {
+            let _held = conn_out.lock().expect("a fresh lock is not poisoned");
+            panic!("poisoning the output lock on purpose");
+        })
+        .join();
+        assert!(agent.conn_out.is_poisoned(), "the setup did not poison the lock");
+
+        let err = agent
+            .send(0, &[0x90, 60, 100])
+            .expect_err("nothing is attached, so this is still an error -- but not a panic");
+        assert!(err.to_string().contains("not attached"), "{err}");
+    }
+
+    /// The platform calls run where they always did when there is no
+    /// multi-thread pool to protect -- no runtime, or a current-thread one.
+    #[tokio::test]
+    async fn off_the_worker_runs_the_call_on_a_current_thread_runtime() {
+        assert_eq!(off_the_worker(|| 7), 7);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn off_the_worker_runs_the_call_on_a_multi_thread_runtime() {
+        assert_eq!(off_the_worker(|| 7), 7);
     }
 }
