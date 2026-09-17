@@ -5,7 +5,7 @@ The MIDI bridge — port input republished to `…/midi/Device/Input/…`, `…/
 | | |
 |---|---|
 | **Recipe** | `Docker/docker-compose.yml` — no Dockerfile: it runs a binary from the shared plugin image built by `APK:plugins:Build` |
-| **Source** | `APK:BareMetal/PLUGINS/PLUGIN:protocol:MIDI`, bin `apk-midi` (not copied here: oaRustCore and the plugin image build it too) |
+| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.plugin.protocol.MIDI.git) — bin `apk-midi`; oaRustCore and the plugin image build it |
 | **Profile** | `control` |
 | **Talks to** | the broker; `/dev/snd` |
 
