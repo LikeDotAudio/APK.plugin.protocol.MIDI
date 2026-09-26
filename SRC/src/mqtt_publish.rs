@@ -1,9 +1,7 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
-use apkaudio_contracts::device_publish::{Register, Sighting};
-use apkaudio_contracts::device_record::{
-    DeviceRecordExtra, DeviceRecordExtraMidi, DeviceRecordExtraMidiDirection, DeviceRecordStatus,
-};
+use apk_plugin_runner::presence;
+use apkaudio_contracts::device_publish::Sighting;
 use rumqttc::{Client, MqttOptions, QoS};
 use std::time::Duration;
 
@@ -31,10 +29,11 @@ pub fn port_attribute_topics(base_topic: &str, is_input: bool, index: usize) -> 
 /// RETRACTION IS A ZERO-LENGTH RETAINED PAYLOAD, which is the MQTT way to
 /// delete a retained topic and the only one the Discovered table needs no code
 /// to understand — it reads `.../name` and a topic that is gone is a row that
-/// is gone. The `DeviceRecord` half answers the same question its own way, with
-/// `DeviceRecordStatus::Removed`, because a registry keeps history and a
-/// vanished row there would be a hole rather than a fact. PLAN-1100.01 step 1:
-/// the two halves DO want different answers, and these are they.
+/// is gone. The presence half answers the same question its own way — the
+/// port's `Discovery/midi/{id}` document gets a `lastOffline` stamp — because
+/// status keeps history and a vanished row there would be a hole rather than a
+/// fact. PLAN-1100.01 step 1: the two halves DO want different answers, and
+/// these are they.
 ///
 /// Indices only, never names: `Dev{n}` is enumeration order, so shrinking from
 /// two ports to one means `Dev1` no longer exists whatever it used to be
@@ -56,22 +55,57 @@ pub fn retraction_topics(
 
 /// The port names that were in `previous` and are not in `current`.
 ///
-/// By NAME, not by index — this is the `DeviceRecord` half, which was always
-/// keyed on the name, so a port that merely moved from `Dev1` to `Dev0` has not
-/// gone anywhere and must not be reported as removed.
+/// By NAME, not by index — this is the presence half, which is keyed on the
+/// name, so a port that merely moved from `Dev1` to `Dev0` has not gone
+/// anywhere and must not be reported as departed.
 pub fn vanished_ports<'a>(previous: &'a [String], current: &[String]) -> Vec<&'a String> {
     previous.iter().filter(|n| !current.contains(n)).collect()
 }
 
-/// Publish the ports twice: as the retained attribute topics the Discovered
-/// table draws, and as one DeviceRecord each for the registry.
+/// The names that left the WHOLE port set — inputs and outputs together.
 ///
-/// A MIDI PORT IS A DEVICE HERE, AND THE CONTRACT SAYS SO. `DeviceRecord`
-/// carries `extra.midi = {direction, portIndex}` — the schema was written with
-/// this protocol in mind, and it is the only `extra` besides VISA's. One
-/// interface presenting an in and an out is two ports, and they are addressed
-/// separately, controlled separately and fail separately, so they are two rows
-/// rather than one device with a hidden pair inside it.
+/// ONE PRESENCE DOCUMENT PER NAME, NOT PER DIRECTION. The D2 id of a MIDI port
+/// is derived from its name alone (no serial), so an interface that shows up as
+/// `Keystation 88 MIDI 1` on both sides is ONE `Discovery/midi/{id}` topic. A
+/// departure is therefore said only when the name is gone from both sides —
+/// otherwise unplugging an output-only cable from a two-way interface would
+/// stamp the still-present input offline.
+pub fn departed_names(
+    previous: (&[String], &[String]),
+    current: (&[String], &[String]),
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in previous.0.iter().chain(previous.1.iter()) {
+        let still_here = current.0.contains(name) || current.1.contains(name);
+        if !still_here && !out.contains(name) {
+            out.push(name.clone());
+        }
+    }
+    out
+}
+
+/// The attribute-topic prefix of one port: what the presence link hangs under.
+pub fn port_prefix(base_topic: &str, is_input: bool, index: usize) -> String {
+    format!(
+        "{}/{}/Dev{}",
+        base_topic.trim_end_matches('/'),
+        if is_input { "Input" } else { "Output" },
+        index
+    )
+}
+
+/// Publish the ports twice: as the retained attribute topics the Discovered
+/// table draws, and as one PRESENCE document per port name, through
+/// `apk_plugin_runner::presence` (PLAN-3318.01).
+///
+/// THE v1 `DeviceRecord` IS GONE FROM THIS CRATE. It rewrote the whole record —
+/// make, class, notes, `extra.midi`, `lastSeen` — at `Discovery/midi/{id}` on
+/// every change, which is the "discovery information in the database" the
+/// owner ruled out on 2026-09-17: that topic now carries status only
+/// (`lastOnline` / `lastOffline` / `lastDiscovered`), written by the tracker
+/// on a transition and never on a steady bench. Direction and index stay where
+/// they always were, on the attribute topics below. `presence_protocols = midi`
+/// in `config.ini` is what starts the tracker (the runner reads it).
 ///
 /// IDENTITY IS THE PORT NAME, NOT `Dev{n}`. The index is enumeration order and
 /// it moves the moment a class-compliant interface is unplugged — every port
@@ -85,8 +119,9 @@ pub fn vanished_ports<'a>(previous: &'a [String], current: &[String]) -> Vec<&'a
 /// Every change republishes EVERY surviving port, so `Dev0` always carries
 /// whatever is first today, and every index the set no longer reaches is
 /// retracted — so a renumbering can never leave a stale index standing beside
-/// the ports that moved. The `DeviceRecord` half is unaffected: it was already
-/// keyed on the name.
+/// the ports that moved. The presence half is unaffected: it is keyed on the
+/// name, and each index's `presence_topic` link is re-said when a different
+/// port lands on it.
 ///
 /// `previous` is the port set this one is replacing, `None` on the first
 /// publish of a process. It is what makes retraction possible at all: a
@@ -133,14 +168,6 @@ pub fn publish_devices_mqtt(
     });
 
     let mut count = 0;
-    // This function is called once per scan from a fresh task, so the register
-    // starts empty and every port it finds is news. It is here for the topic
-    // derivation and the document shape, not to suppress anything.
-    let mut discovered = Register::new();
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
     
     // Publish Inputs
     for (i, name) in inputs.iter().enumerate() {
@@ -150,8 +177,7 @@ pub fn publish_devices_mqtt(
         let _ = client.publish(topics[1].clone(), QoS::AtLeastOnce, true, "input".as_bytes());
         let _ = client.publish(topics[2].clone(), QoS::AtLeastOnce, true, "");
         count += 3;
-        publish_record(&client, &mut discovered, name, i, DeviceRecordExtraMidiDirection::Input,
-                       DeviceRecordStatus::Identified, now_ms);
+        presence::seen(&port_sighting(name, true), Some(&port_prefix(base_topic, true, i)));
     }
 
     // Publish Outputs
@@ -162,8 +188,7 @@ pub fn publish_devices_mqtt(
         let _ = client.publish(topics[1].clone(), QoS::AtLeastOnce, true, "output".as_bytes());
         let _ = client.publish(topics[2].clone(), QoS::AtLeastOnce, true, "");
         count += 3;
-        publish_record(&client, &mut discovered, name, i, DeviceRecordExtraMidiDirection::Output,
-                       DeviceRecordStatus::Identified, now_ms);
+        presence::seen(&port_sighting(name, false), Some(&port_prefix(base_topic, false, i)));
     }
 
     // RETRACT WHAT WENT AWAY. Nothing in this crate ever did, so a keyboard in
@@ -179,17 +204,19 @@ pub fn publish_devices_mqtt(
             let _ = client.publish(topic, QoS::AtLeastOnce, true, Vec::new());
             count += 1;
         }
-        // The registry half, by NAME: a port that merely changed index has not
-        // gone anywhere.
-        for (i, name) in vanished_ports(&prev_inputs, &inputs).into_iter().enumerate() {
-            println!("     🧹 Removed from the registry: {}", name);
-            publish_record(&client, &mut discovered, name, i, DeviceRecordExtraMidiDirection::Input,
-                           DeviceRecordStatus::Removed, now_ms);
+        // The index a port no longer reaches loses its presence link too, or a
+        // `…/Dev1/presence_topic` leaf would outlive the Dev1 it described.
+        for i in inputs.len()..prev_inputs.len() {
+            presence::unlink(&port_prefix(base_topic, true, i));
         }
-        for (i, name) in vanished_ports(&prev_outputs, &outputs).into_iter().enumerate() {
-            println!("     🧹 Removed from the registry: {}", name);
-            publish_record(&client, &mut discovered, name, i, DeviceRecordExtraMidiDirection::Output,
-                           DeviceRecordStatus::Removed, now_ms);
+        for i in outputs.len()..prev_outputs.len() {
+            presence::unlink(&port_prefix(base_topic, false, i));
+        }
+        // The presence half, by NAME: a port that merely changed index has not
+        // gone anywhere, and one still present on the other side has not either.
+        for name in departed_names((&prev_inputs, &prev_outputs), (&inputs, &outputs)) {
+            println!("     🧹 Departed: {}", name);
+            presence::gone(&port_sighting(&name, true).device_id());
         }
     }
 
@@ -202,47 +229,18 @@ pub fn publish_devices_mqtt(
     Ok(())
 }
 
-/// One MIDI port, as the document the NMOS bridge reads.
+/// One MIDI port as a presence sighting. Identity is the NAME (see
+/// `departed_names`); the class and make are carried for the D2 id derivation
+/// only — the tracker publishes none of them.
 ///
-/// The class carries the direction word on purpose: `element.rs::KEYWORDS`
-/// infers which way a discovered thing faces from the class string, and a MIDI
-/// input is a thing this bench RECEIVES from — so it earns a Sender on the
-/// bridge side, and an output earns a Receiver. Saying just "MIDI Port" would
-/// leave the one fact the protocol is certain about on the floor.
-fn publish_record(
-    client: &Client,
-    discovered: &mut Register,
-    name: &str,
-    port_index: usize,
-    direction: DeviceRecordExtraMidiDirection,
-    status: DeviceRecordStatus,
-    now_ms: i64,
-) {
-    let is_input = matches!(direction, DeviceRecordExtraMidiDirection::Input);
-    let sighting = Sighting::new("midi", name)
+/// The class still carries the direction word, because `element.rs::KEYWORDS`
+/// on the NMOS bridge side reads it off the attribute tree, and a sighting
+/// that disagreed with the tree would be a second opinion about one port.
+pub fn port_sighting(name: &str, is_input: bool) -> Sighting {
+    Sighting::new("midi", name)
         .class(if is_input { "MIDI Source" } else { "MIDI Destination" })
         .made_by("-", name)
         .notes(if is_input { "MIDI input port" } else { "MIDI output port" })
-        .status(status)
-        .extra(DeviceRecordExtra {
-            midi: Some(DeviceRecordExtraMidi {
-                direction,
-                port_index: port_index as i64,
-            }),
-            visa: None,
-        });
-    match discovered.observe(&sighting, now_ms) {
-        Ok(Some(publication)) => {
-            let _ = client.publish(
-                publication.topic,
-                QoS::AtLeastOnce,
-                true,
-                publication.payload.into_bytes(),
-            );
-        }
-        Ok(None) => {}
-        Err(e) => eprintln!("   ⚠️  [MIDI] {name} not published as a DeviceRecord: {e}"),
-    }
 }
 
 /// What a shrinking port set does to the retained topics — proved without a broker.
@@ -309,13 +307,13 @@ mod retraction_tests {
         );
     }
 
-    /// The registry half is keyed on the NAME, so a port that only moved index
+    /// The presence half is keyed on the NAME, so a port that only moved index
     /// has not gone anywhere.
     ///
     /// Unplug the first of two interfaces and what was `Dev1` becomes `Dev0`.
     /// The attribute topics are retracted by index — `Dev1` is genuinely no
-    /// longer a thing — but the DeviceRecord for the surviving port must not be
-    /// stamped `removed` just because its index moved under it.
+    /// longer a thing — but the presence document for the surviving port must not be
+    /// stamped offline just because its index moved under it.
     #[test]
     fn a_port_that_only_changed_index_is_not_reported_as_removed() {
         let previous = vec!["Keystation".to_string(), "Fireface".to_string()];
@@ -324,5 +322,31 @@ mod retraction_tests {
         assert_eq!(gone, vec![&"Keystation".to_string()], "{gone:?}");
         // The attribute side still retracts an index, because Dev1 is gone.
         assert_eq!(retraction_topics(BASE, (2, 0), (1, 0)).len(), 3);
+    }
+
+    /// A two-way interface that loses only its output has not departed: its
+    /// name is one presence document, and the input still holds it up.
+    #[test]
+    fn a_name_still_present_on_the_other_side_has_not_departed() {
+        let both = vec!["Keystation".to_string()];
+        let none: Vec<String> = Vec::new();
+        assert!(departed_names((&both, &both), (&both, &none)).is_empty());
+        assert_eq!(departed_names((&both, &both), (&none, &none)), vec!["Keystation".to_string()]);
+    }
+
+    /// Input and output of one name are ONE device id — which is why the
+    /// departure above is decided over both sides.
+    #[test]
+    fn input_and_output_of_one_name_share_a_presence_topic() {
+        assert_eq!(port_sighting("Fireface", true).device_id(), port_sighting("Fireface", false).device_id());
+        let topic = port_sighting("Fireface", true).topic().expect("a legal topic");
+        assert!(topic.starts_with("APK.audio/Discovery/midi/"), "{topic}");
+    }
+
+    /// The link prefix is the attribute prefix, leaf-less.
+    #[test]
+    fn the_presence_link_hangs_under_the_port_attribute_prefix() {
+        assert_eq!(port_prefix(BASE, true, 1), format!("{BASE}/Input/Dev1"));
+        assert!(port_attribute_topics(BASE, false, 0)[0].starts_with(&port_prefix(BASE, false, 0)));
     }
 }
