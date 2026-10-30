@@ -13,6 +13,8 @@ The MIDI bridge — port input republished to `…/midi/Device/Input/…`, `…/
 
 Was a pump in the old orchestrator's `services/bridges.rs`. It is the one container here that holds the ALSA sequencer, which the web API's process no longer does. The move also fixed the output path, which never matched a topic (see `output_message` in `src/bin/apk-midi.rs`). Moved into its own container by PLAN-3316.01 (step 6.4).
 
+**Wiki:** [Documentation/README.md](Documentation/README.md) — principles (with the code that keeps each), architecture, delivery.
+
 ## What runs
 
 `src/bin/apk-midi.rs` calls `apk_plugin_runner::serve` with one agent,
