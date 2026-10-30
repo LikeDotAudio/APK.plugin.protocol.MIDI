@@ -57,19 +57,32 @@ sys.path.insert(0, str(_NODE_ROOT))
 # on STDERR -- every consumer of this script reads stdout, and the outcome, the
 # listing and the exit code are all unchanged by a note on the other stream.
 #
-# `Core.oaRustCore` IS EXPECTED TO MISS ON A SOURCE CHECKOUT and that is not a
-# fault: it is the compiled extension the APK:BareMetal image builds, nothing in
-# this file uses it, and `main()` needs only `oamidiengine_rs`. It is imported
-# for the same reason it always was -- to fail here, where the path can be
-# named, rather than somewhere with less to say.
-for _module, _importer in (
-    ("Core.oaRustCore", lambda: __import__("Core.oaRustCore", fromlist=["oaRustCore"])),
-    ("oamidiengine_rs", lambda: __import__("oamidiengine_rs")),
-):
+# `oamidiengine_rs` IS NOT A WHEEL OF ITS OWN. It is a submodule of oaRustCore
+# (`NODE.BareMetal/SRC/Core`, `add_submodule!(engine, oamidiengine_rs, …)`),
+# which registers it in `sys.modules` under its bare names WHEN oaRustCore IS
+# IMPORTED — so `import oamidiengine_rs` works only after one of these did.
+# No image builds oaRustCore (the NODE.BareMetal image builds only the
+# orchestrator binary), so it is built by hand, once (LOOSE-midi):
+#
+#     maturin build --release -o /tmp/wheels \
+#         -m PODS/POD.THICK/NODE.BareMetal/SRC/Core/Cargo.toml
+#     pip install --target /tmp/oarust /tmp/wheels/oarustcore-*.whl
+#     PYTHONPATH=/tmp/oarust python3 PODS/POD.THICK/PLUGINS/PLUGIN.MIDI/SRC/Test/midi_tester.py list
+#
+# `oaRustCore` (the installed wheel) is tried first, then `Core.oaRustCore`
+# (a .so dropped beside the node's Core/). Each miss is reported on STDERR;
+# every consumer of this script reads stdout.
+BUILD_HINT = ("build it: maturin build --release -o /tmp/wheels -m "
+              "PODS/POD.THICK/NODE.BareMetal/SRC/Core/Cargo.toml, then pip install "
+              "--target /tmp/oarust /tmp/wheels/oarustcore-*.whl and set PYTHONPATH=/tmp/oarust")
+_loaded = None
+for _module in ("oaRustCore", "Core.oaRustCore"):
     try:
-        _importer()
+        __import__(_module)
+        _loaded = _module
+        break
     except ImportError as _err:
-        print(f"\u2139 [MIDI] {_module} is not importable from {_NODE_ROOT}: {_err}",
+        print(f"\u2139 [MIDI] {_module} is not importable (node root {_NODE_ROOT}): {_err}",
               file=sys.stderr)
 
 # Inline comment: Logic for main
@@ -84,7 +97,7 @@ def main():
         engine = oamidiengine_rs.MidiEngine()
         print("🔧 [MIDI] Using Rust backend (oamidiengine_rs)")
     except ImportError as e:
-        print(f"❌ [MIDI] Could not import Rust MIDI backend: {e}")
+        print(f"❌ [MIDI] Could not import Rust MIDI backend: {e} — {BUILD_HINT}")
         sys.exit(1)
 
     print("\n🔎 [MIDI] Inputs:")

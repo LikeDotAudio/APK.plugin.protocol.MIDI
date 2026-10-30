@@ -74,12 +74,18 @@ Environment: `MQTT_HOST` (`APK_PLUGIN_BRIDGE_MQTT_HOST`, default `broker`),
 
 * `src/engine.rs` — a `pyo3` MIDI engine (`oamidiengine_rs`), compiled only with
   `--features python`; `src/mapper.rs` has `pyo3` bindings behind the same
-  feature. Nothing in the container uses either.
+  feature. Nothing in the container uses either; oaRustCore
+  (`NODE.BareMetal/SRC/Core`) links them as its `midi_engine` / `midi_mapper`
+  submodules, and no image builds oaRustCore.
 * `src/scan.rs` — one-shot port enumeration per side, used by the self test.
-* `src/mqtt_listen.rs` — a stub that only prints.
 * `Test/midi_tester.py` — a manual script (`list`, `listen`, `publish`,
-  `daemon`) against the `oamidiengine_rs` Python extension; it needs that
-  extension built and importable.
+  `daemon`) against `oamidiengine_rs`, which exists once oaRustCore is
+  imported. Build it by hand, once:
+  `maturin build --release -o /tmp/wheels -m PODS/POD.THICK/NODE.BareMetal/SRC/Core/Cargo.toml`,
+  `pip install --target /tmp/oarust /tmp/wheels/oarustcore-*.whl`, then
+  `PYTHONPATH=/tmp/oarust python3 …/Test/midi_tester.py list`. Checked
+  2026-10-30: the wheel built and `list` named this bench's four inputs and
+  four outputs.
 
 ## Build, run, test
 
@@ -91,8 +97,9 @@ COMPOSE_PROFILES=control docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.MIDI/D
 The self test (`src/self_test.rs`, module `midi`) checks that the self-test
 topics build, `config.ini` names the module, and a port name — even an empty
 one — becomes a legal topic segment. Last checked 2026-10-30: `cargo test -p
-apkaudio-midi` — 35 + 1 passed. `--features python` was not checked (its
-dependencies are not in the offline cache).
+apkaudio-midi` — 35 + 1 passed, and `cargo check -p apkaudio-midi --features
+python` — clean, no warnings (its `crossbeam-channel 0.5.17` had to be fetched
+once; offline afterwards).
 
 ## Philosophy
 

@@ -1,5 +1,10 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+// ONE lint, and only with `--features python`: pyo3 0.21's `#[pyfunction]` /
+// `#[pymethods]` expansion calls unsafe fns without an unsafe block, which
+// edition 2024 reports as `unsafe_op_in_unsafe_fn` — sixteen warnings, none of
+// them this crate's code. The same allow apkaudio-aes70 carries for its door.
+#![cfg_attr(feature = "python", allow(unsafe_op_in_unsafe_fn))]
 use midir::{MidiInput, MidiInputConnection, Ignore};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -515,7 +520,10 @@ pub mod scan;
 // a trap for whoever revives it. What it was reaching for is `MidiAgent`, which
 // supervises the attachment instead of taking one snapshot of it.
 pub mod mqtt_publish;
-pub mod mqtt_listen;
+// `mqtt_listen` WAS HERE AND IT IS GONE TOO — a three-line `listen_mqtt` that
+// printed "Subscribing to …" and subscribed to nothing, with no caller in this
+// crate, the binary or oaRustCore. A function named for a subscription that
+// does not subscribe is the same trap as `listen` above. LOOSE-midi.
 
 /// This crate's own self test — what it can prove about itself with nothing
 /// plugged in. Reached from the bus through `outgoing/selftest_run`; see
