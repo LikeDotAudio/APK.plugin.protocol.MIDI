@@ -40,7 +40,7 @@ enumeration order; channels are 1-based on the bus, 0-based on the wire.
 
 | Topic | Dir | Retained | Payload |
 |---|---|---|---|
-| `Input/Dev{n}/{name,type,Read}` and `Output/Dev{n}/{name,type,Write}` | out | yes | port name, `input`/`output`, empty. Cleared with a zero-length retained publish when the port set shrinks |
+| `Input/Dev{n}/{name,type,Read,last_online}` and `Output/Dev{n}/{name,type,Write,last_online}` | out | yes | port name, `input`/`output`, empty, `-1`. Cleared with a zero-length retained publish when the port set shrinks |
 | `Input/Dev{n}/Channel{c}/Note/{note}` | out | no | velocity (`0` for note-off) |
 | `Input/Dev{n}/Channel{c}/ControlChange/{cc}` | out | no | value |
 | `Input/Dev{n}/Channel{c}/ProgramChange` | out | no | program |
@@ -70,7 +70,13 @@ Environment: `MQTT_HOST` (`APK_PLUGIN_BRIDGE_MQTT_HOST`, default `broker`),
 ## Console
 
 `SRC/gui/manifest.json` declares the `midi` family (tab `10_MIDI`) in tree
-`7_Device_Consoles`; the panel template is `gui/midi/midi.json`.
+`7_Device_Consoles`; the panel template is `gui/midi/midi.json`. Each port
+presents its own panel: `apk-midi.rs` calls `apk_plugin_runner::panel!("midi")`,
+so the runner keeps it retained at
+`APK.audio/System/Gui/Panels/midi-<Input|Output>-Dev<n>`. The ports are retained
+and never restated, so silence cannot retire one; the port's retained
+`last_online` (`-1`) is cleared with the rest when the set shrinks, and that
+reads offline and empties the panel. The panel's Direction field reads `type`.
 
 ## Other code in this crate
 

@@ -21,6 +21,11 @@ pub fn port_attribute_topics(base_topic: &str, is_input: bool, index: usize) -> 
         format!("{prefix}/name"),
         format!("{prefix}/type"),
         format!("{prefix}/{}", if is_input { "Read" } else { "Write" }),
+        // `-1` while the port is enumerated (`apkaudio_contracts::presence`).
+        // The port's panel reads it: retracted (empty), it reads not-online
+        // and the runner empties the panel, which a steady retained port that
+        // is never restated could not get from silence.
+        format!("{prefix}/last_online"),
     ]
 }
 
@@ -176,7 +181,8 @@ pub fn publish_devices_mqtt(
         let _ = client.publish(topics[0].clone(), QoS::AtLeastOnce, true, name.as_bytes());
         let _ = client.publish(topics[1].clone(), QoS::AtLeastOnce, true, "input".as_bytes());
         let _ = client.publish(topics[2].clone(), QoS::AtLeastOnce, true, "");
-        count += 3;
+        let _ = client.publish(topics[3].clone(), QoS::AtLeastOnce, true, apkaudio_contracts::presence::ONLINE_NOW.as_bytes());
+        count += 4;
         presence::seen(&port_sighting(name, true), Some(&port_prefix(base_topic, true, i)));
     }
 
@@ -187,7 +193,8 @@ pub fn publish_devices_mqtt(
         let _ = client.publish(topics[0].clone(), QoS::AtLeastOnce, true, name.as_bytes());
         let _ = client.publish(topics[1].clone(), QoS::AtLeastOnce, true, "output".as_bytes());
         let _ = client.publish(topics[2].clone(), QoS::AtLeastOnce, true, "");
-        count += 3;
+        let _ = client.publish(topics[3].clone(), QoS::AtLeastOnce, true, apkaudio_contracts::presence::ONLINE_NOW.as_bytes());
+        count += 4;
         presence::seen(&port_sighting(name, false), Some(&port_prefix(base_topic, false, i)));
     }
 
@@ -266,6 +273,7 @@ mod retraction_tests {
                 format!("{BASE}/Input/Dev1/name"),
                 format!("{BASE}/Input/Dev1/type"),
                 format!("{BASE}/Input/Dev1/Read"),
+                format!("{BASE}/Input/Dev1/last_online"),
             ],
             "the vanished port's topics were not all named: {gone:?}"
         );
@@ -281,7 +289,7 @@ mod retraction_tests {
     #[test]
     fn an_emptied_bench_retracts_every_port_it_used_to_advertise() {
         let gone = retraction_topics(BASE, (1, 2), (0, 0));
-        assert_eq!(gone.len(), 9, "{gone:?}");
+        assert_eq!(gone.len(), 12, "{gone:?}");
         assert!(gone.contains(&format!("{BASE}/Input/Dev0/name")), "{gone:?}");
         assert!(gone.contains(&format!("{BASE}/Output/Dev1/Write")), "{gone:?}");
     }
@@ -321,7 +329,7 @@ mod retraction_tests {
         let gone = vanished_ports(&previous, &current);
         assert_eq!(gone, vec![&"Keystation".to_string()], "{gone:?}");
         // The attribute side still retracts an index, because Dev1 is gone.
-        assert_eq!(retraction_topics(BASE, (2, 0), (1, 0)).len(), 3);
+        assert_eq!(retraction_topics(BASE, (2, 0), (1, 0)).len(), 4);
     }
 
     /// A two-way interface that loses only its output has not departed: its

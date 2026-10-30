@@ -17,6 +17,10 @@ const PUMP_WAKE: std::time::Duration = std::time::Duration::from_secs(5);
 fn main() {
     // This crate's own name and version into `incoming/api` (PLAN-3407.01).
     apk_plugin_runner::stamp!();
+    // Every port presents its own panel, retained at
+    // `APK.audio/System/Gui/Panels/midi-<Input|Output>-Dev<n>`; a retracted
+    // port's empty `last_online` empties it.
+    apk_plugin_runner::panel!("midi");
     apk_plugin_runner::serve(
         apk_plugin_runner::Plugin {
             token: "midi",

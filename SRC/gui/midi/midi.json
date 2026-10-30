@@ -32,22 +32,6 @@
           "sticky": "nsew"
         },
         "fields": {
-          "port": {
-            "type": "_TextInput",
-            "label": {
-              "En": "Port",
-              "Fr": "Port",
-              "De": "Port",
-              "Es": "Port"
-            },
-            "value_default": "---",
-            "device_state": "port",
-            "read_only": true,
-            "layout": {
-              "width": "100%",
-              "font": 13
-            }
-          },
           "name": {
             "type": "_TextInput",
             "label": {
@@ -73,7 +57,7 @@
               "Es": "Direction"
             },
             "value_default": "---",
-            "device_state": "direction",
+            "device_state": "type",
             "read_only": true,
             "layout": {
               "width": "100%",
