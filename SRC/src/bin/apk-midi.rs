@@ -10,6 +10,10 @@
 
 use apk_plugin_runner::republish::{publisher, republish, PublishTally};
 
+/// How long the pump waits for a MIDI event before it comes round to tick
+/// anyway. Well inside the runner's default 120 s stall window.
+const PUMP_WAKE: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn main() {
     apk_plugin_runner::serve(
         apk_plugin_runner::Plugin {
@@ -145,7 +149,16 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
         });
 
         let mut midi_failures = PublishTally::new("MIDI");
-        while let Some(midi_event) = midi_rx.recv().await {
+        // THE PUMP TICKS THE RUNNER'S WATCHDOG, waking every PUMP_WAKE so a
+        // silent keyboard is idle, not stalled; a pump that stops coming round
+        // goes quiet past `APK_PLUGIN_STALL_SECS` and the runner exits.
+        loop {
+            apk_plugin_runner::tick();
+            let midi_event = match tokio::time::timeout(PUMP_WAKE, midi_rx.recv()).await {
+                Ok(Some(event)) => event,
+                Ok(None) => break,
+                Err(_) => continue,
+            };
             let Some(port_idx) = midi_event.value.get("port_index").and_then(|v| v.as_u64()) else {
                 continue;
             };
