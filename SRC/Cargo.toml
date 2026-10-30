@@ -1,16 +1,14 @@
 [package]
-workspace = "../../../DISCOVERY.Engine/SRC"
 name = "apkaudio-midi"
 version = "0.1.0"
-edition.workspace = true
-
+edition = "2024"
 [dependencies]
 # The bus credentials policy (which environment variables carry them), shared
 # with every other agent so that one broker password does not need 21 spellings.
 # The container entry point in src/bin/apk-midi.rs (PLAN-3316.01): the bridge
 # that was orchestrator/src/services/bridges.rs.
-apk-plugin-runner = { path = "../../../DISCOVERY.Engine/SRC/RUNNER" }
-apkaudio-contracts = { path = "../../../NODE.BareMetal/SRC/contracts/rust" }
+apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.1" }
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.1" }
 tokio = { version = "1.36", features = ["full"] }
 midir = "0.9.1"
 serde = { version = "1.0", features = ["derive"] }
