@@ -25,7 +25,10 @@ services:
       audio.apk.purpose: "The MIDI bridge: ports <-> MQTT"
       audio.apk.purpose.what: "apk-midi on the compose bridge with /dev/snd, holding the ALSA sequencer: input from MIDI ports is published under .../midi/Device/Input/..., and .../midi/Device/Output/# is sent to the ports."
       audio.apk.purpose.why: "It is the only container that holds the ALSA sequencer, so a MIDI control surface reaches the bus through this and nothing else."
-      audio.apk.endpoint.1: "copy udp://127.0.0.1:5004 RTP-MIDI socket"
+      # NO audio.apk.endpoint.<n>: this container opens no socket. It speaks the
+      # ALSA sequencer and the broker only; the RTP-MIDI udp/5004 row PLAN-3409.01
+      # gave it named a port nothing in SRC/ binds (LOOSE-plugin-midi-…endpoint1).
+      # endpoints.sh still lists its config topic from audio.apk.purpose.
     command: ["apk-midi"]
     # `control`, with OSC and AES70: a MIDI surface is a control surface. The
     # audit's sketch put it under `sound`, which is the WebRTC sound-card pair.

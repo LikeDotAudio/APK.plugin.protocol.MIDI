@@ -21,7 +21,5 @@ The rules this bridge keeps, each pointed at the code that keeps it. Ecosystem r
 
 ## Where the code falls short
 
-- **Two `config.ini` keys are read by nothing.** `input_port` and `output_port` say `auto`; the bridge attaches to every port (`MidiAgent::new(None)`).
 - **The pyo3 door ships nowhere.** `src/engine.rs` and the `#[pyfunction]`s in `src/mapper.rs` compile (`cargo check --features python` is clean) and oaRustCore links them, but no image builds oaRustCore; `Test/midi_tester.py` needs a wheel built by hand.
-- **The compose label promises an RTP-MIDI socket** (`audio.apk.endpoint.1: udp://127.0.0.1:5004`) that nothing in this crate opens; the bridge speaks ALSA sequencer only.
 - **No `tick()`.** The bridge never calls `apk_plugin_runner::tick()`, so a wedged runtime that does not return is invisible to the stall watchdog.
