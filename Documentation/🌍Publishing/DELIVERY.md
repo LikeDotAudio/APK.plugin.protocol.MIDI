@@ -7,7 +7,7 @@ How it is built, tested and shipped, and where it lands.
 ## Build
 
 - **No Dockerfile of its own.** `apk-midi` is built into the shared plugin image `apk-plugins:local` by `PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile`, whose build stage installs the ALSA headers `midir` needs (`cargo build --release --locked --bins --keep-going` over the `DISCOVERY.Engine/SRC` workspace, of which `SRC/` is a member). A crate that fails to compile becomes a sleeping stub listed in `/usr/local/bin/FAILED`. The `python` feature is never turned on there.
-- **The Python door** is built only as part of oaRustCore, and only by hand: `maturin build --release -o /tmp/wheels -m PODS/POD.THICK/NODE.BareMetal/SRC/Core/Cargo.toml` (checked 2026-10-30: the wheel builds). No image builds it — the NODE.BareMetal image builds only the orchestrator binary.
+- **The Python door** is built only as part of oaRustCore. The NODE.BareMetal image builds that wheel with maturin and installs it, and its build fails if `oaRustCore.midi_engine` or `oaRustCore.midi_mapper` does not import. Off the image: `maturin build --release -o /tmp/wheels -m PODS/POD.THICK/NODE.BareMetal/SRC/Core/Cargo.toml` (checked 2026-10-30: the wheel builds).
 
 ## Test
 

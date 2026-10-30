@@ -21,5 +21,5 @@ The rules this bridge keeps, each pointed at the code that keeps it. Ecosystem r
 
 ## Where the code falls short
 
-- **The pyo3 door ships nowhere.** `src/engine.rs` and the `#[pyfunction]`s in `src/mapper.rs` compile (`cargo check --features python` is clean) and oaRustCore links them, but no image builds oaRustCore; `Test/midi_tester.py` needs a wheel built by hand.
+- **The pyo3 door has no caller.** `src/engine.rs` and the `#[pyfunction]`s in `src/mapper.rs` compile (`cargo check --features python` is clean), oaRustCore links them, and the NODE.BareMetal image builds and installs oaRustCore (its build imports `midi_engine` and `midi_mapper`), but no agent imports them; only `Test/midi_tester.py` does.
 - **Only the pump ticks.** `run_midi_bridge` calls `apk_plugin_runner::tick()` on every pass, waking at least every 5 s (`PUMP_WAKE`); the port supervisor and the output listener do not, so one of them wedged while the pump idles is not caught (`src/bin/apk-midi.rs`).

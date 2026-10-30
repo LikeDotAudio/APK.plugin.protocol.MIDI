@@ -84,11 +84,11 @@ reads offline and empties the panel. The panel's Direction field reads `type`.
   `--features python`; `src/mapper.rs` has `pyo3` bindings behind the same
   feature. Nothing in the container uses either; oaRustCore
   (`NODE.BareMetal/SRC/Core`) links them as its `midi_engine` / `midi_mapper`
-  submodules, and no image builds oaRustCore.
+  submodules, and the NODE.BareMetal image builds and installs oaRustCore.
 * `src/scan.rs` — one-shot port enumeration per side, used by the self test.
 * `Test/midi_tester.py` — a manual script (`list`, `listen`, `publish`,
   `daemon`) against `oamidiengine_rs`, which exists once oaRustCore is
-  imported. Build it by hand, once:
+  imported. In `Node-BareMetal` it is installed; elsewhere build it by hand, once:
   `maturin build --release -o /tmp/wheels -m PODS/POD.THICK/NODE.BareMetal/SRC/Core/Cargo.toml`,
   `pip install --target /tmp/oarust /tmp/wheels/oarustcore-*.whl`, then
   `PYTHONPATH=/tmp/oarust python3 …/Test/midi_tester.py list`. Checked
