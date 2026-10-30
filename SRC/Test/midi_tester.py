@@ -25,26 +25,36 @@ import argparse
 # PLAN-910.03; PLAN-861.02 swept the dead `backend/` level out of it and left
 # the arithmetic as it found it.
 #
-# The markers are `Cargo.toml` beside `contracts/` -- the workspace root and the
-# shared-types crate, the two things a group folder never carries -- so this
-# finds `SRC/` at whatever depth this crate sits tomorrow. Bounded at five
-# levels so a copy of this file dropped outside the node fails as a missing
-# engine rather than climbing to `/`.
+# THE MARKER IS THE THING THE FALLBACK IMPORTS: `Core/Cargo.toml`, the
+# oaRustCore crate, because `Core.oaRustCore` resolves only from the directory
+# that holds `Core/`. The old marker (`Cargo.toml` beside `contracts/`) stopped
+# matching anything once the node lost its workspace Cargo.toml, so the climb
+# ran out and returned `PODS/POD.THICK/PLUGINS`, where no `Core/` is
+# (LOOSE-plugin-midi-testmiditesterpy-noderoot-resolves). The plugin and the
+# node are siblings in the pod now, so each level is also asked for
+# `NODE.BareMetal/SRC/Core/` beside it. Bounded at six levels so a copy of this
+# file dropped outside the pod fails as a missing engine, not a climb to `/`.
 from pathlib import Path as _Path
+
+
+def _holds_core(directory):
+    return (directory / "Core" / "Cargo.toml").is_file()
 
 
 def _node_root(start):
     directory = start
-    for _ in range(5):
+    for _ in range(6):
         parent = directory.parent
         if parent == directory:
             break
         directory = parent
-        if (directory / "Cargo.toml").is_file() and (directory / "contracts").is_dir():
+        if _holds_core(directory):
             return directory
-    # Not found: the pre-2026-09-10 meaning, so a node this cannot recognise
-    # fails exactly the way it always did rather than in some new place.
-    return start.parents[3]
+        sibling = directory / "NODE.BareMetal" / "SRC"
+        if _holds_core(sibling):
+            return sibling
+    # Not found: say so in the STDERR note below rather than guess a directory.
+    return start.parent
 
 
 _NODE_ROOT = _node_root(_Path(__file__).resolve())
