@@ -6,7 +6,7 @@ How to use it and how it works inside. The repo [README](../../README.md) has th
 
 ## Using it
 
-1. Start it on a node with the `control` role (DockTor `K8:runner.py up`), or alone: `COMPOSE_PROFILES=control docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.MIDI/Docker/docker-compose.yml' up -d`. It needs `/dev/snd` and the `audio` group, and reaches the broker as `broker` on the compose network.
+1. Start it on a node with the `control` role (DockTor `K8.runner.py up`), or alone: `COMPOSE_PROFILES=control docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.MIDI/Docker/docker-compose.yml' up -d`. It needs `/dev/snd` and the `audio` group, and reaches the broker as `broker` on the compose network.
 2. Ports appear retained under `APK.audio/System/Protocols/midi/Device/{Input,Output}/Dev{n}/{name,type,…}`; plugging a cable in is live within five seconds.
 3. Played notes arrive on `…/Input/Dev{n}/Channel{c}/Note/{note}` (velocity), `ControlChange/{cc}`, `ProgramChange`, `PitchBend`, `Raw/{status}`, and whole SysEx messages on `…/Input/Dev{n}/SysEx` (hex).
 4. Send by publishing to `…/Output/Dev{n}/Channel{c}/Note/{note}` (velocity, `0` = note-off), `ControlChange/{cc}`, `ProgramChange`, `PitchBend`, or `…/Output/Dev{n}/SysEx` (hex `F0 … F7`).
