@@ -2,6 +2,10 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 use apk_plugin_runner::presence;
 use apkaudio_contracts::device_publish::Sighting;
+use apkaudio_contracts::device_record::{
+    DeviceRecordExtra, DeviceRecordExtraMidi, DeviceRecordExtraMidiDirection,
+    DeviceRecordExtraMidiPortsItem, DeviceRecordExtraMidiPortsItemDirection,
+};
 use apk_plugin_runner::session::{Session, paced};
 use rumqttc::QoS;
 use std::time::Duration;
@@ -111,7 +115,10 @@ pub fn port_prefix(base_topic: &str, is_input: bool, index: usize) -> String {
 /// (`lastOnline` / `lastOffline` / `lastDiscovered`), written by the tracker
 /// on a transition and never on a steady bench. Direction and index stay where
 /// they always were, on the attribute topics below. `presence_protocols = midi`
-/// in `config.ini` is what starts the tracker (the runner reads it).
+/// in `config.ini` is what starts the tracker (the runner reads it). The
+/// identity came back in contracts 0.5.0 as the runner's own retained
+/// `Discovery/midi/{id}/record`, written only when its shape changes, with
+/// `extra.midi` naming the port's slots ([`port_sighting`], ROAD-3437 step 3).
 ///
 /// IDENTITY IS THE PORT NAME, NOT `Dev{n}`. The index is enumeration order and
 /// it moves the moment a class-compliant interface is unplugged — every port
@@ -180,7 +187,6 @@ pub fn publish_devices_mqtt(
         let _ = client.publish(topics[2].clone(), QoS::AtLeastOnce, true, "");
         let _ = client.publish(topics[3].clone(), QoS::AtLeastOnce, true, apkaudio_contracts::presence::ONLINE_NOW.as_bytes());
         count += 4;
-        presence::seen(&port_sighting(name, true), Some(&port_prefix(base_topic, true, i)));
     }
 
     // Publish Outputs
@@ -192,8 +198,10 @@ pub fn publish_devices_mqtt(
         let _ = client.publish(topics[2].clone(), QoS::AtLeastOnce, true, "");
         let _ = client.publish(topics[3].clone(), QoS::AtLeastOnce, true, apkaudio_contracts::presence::ONLINE_NOW.as_bytes());
         count += 4;
-        presence::seen(&port_sighting(name, false), Some(&port_prefix(base_topic, false, i)));
     }
+
+    // The presence half: the same sightings the periodic re-sighting says.
+    resight(base_topic, &inputs, &outputs);
 
     // RETRACT WHAT WENT AWAY. Nothing in this crate ever did, so a keyboard in
     // its case stayed advertised for as long as the broker kept its retained
@@ -220,7 +228,7 @@ pub fn publish_devices_mqtt(
         // gone anywhere, and one still present on the other side has not either.
         for name in departed_names((&prev_inputs, &prev_outputs), (&inputs, &outputs)) {
             println!("     🧹 Departed: {}", name);
-            presence::gone(&port_sighting(&name, true).device_id());
+            presence::gone(&port_sighting(&name, &[]).device_id());
         }
     }
 
@@ -233,19 +241,87 @@ pub fn publish_devices_mqtt(
     Ok(())
 }
 
-/// One MIDI port as a presence sighting. Identity is the NAME (see
-/// `departed_names`); the class and make are carried for the D2 id derivation
-/// only — the tracker publishes none of them.
-///
-/// The class still carries the direction word, because `element.rs::KEYWORDS`
-/// on the NMOS bridge side reads it off the attribute tree, and a sighting
-/// that disagreed with the tree would be a second opinion about one port.
-pub fn port_sighting(name: &str, is_input: bool) -> Sighting {
-    Sighting::new("midi", name)
-        .class(if is_input { "MIDI Source" } else { "MIDI Destination" })
-        .made_by("-", name)
-        .notes(if is_input { "MIDI input port" } else { "MIDI output port" })
+/// Every `(direction, Dev{n})` slot `name` holds in the current port lists,
+/// inputs before outputs, each in enumeration order.
+pub fn ports_of(name: &str, inputs: &[String], outputs: &[String]) -> Vec<DeviceRecordExtraMidiPortsItem> {
+    let slot = |direction, list: &[String]| {
+        list.iter()
+            .enumerate()
+            .filter(|(_, n)| n.as_str() == name)
+            .map(|(i, _)| DeviceRecordExtraMidiPortsItem { direction, port_index: i as i64 })
+            .collect::<Vec<_>>()
+    };
+    let mut out = slot(DeviceRecordExtraMidiPortsItemDirection::Input, inputs);
+    out.extend(slot(DeviceRecordExtraMidiPortsItemDirection::Output, outputs));
+    out
 }
+
+/// One MIDI port NAME as a presence sighting. Identity is the NAME (see
+/// `departed_names`), so `ports` is every slot that name holds right now —
+/// [`ports_of`] — and the record is the same whichever slot is sighting it.
+///
+/// THE RECORD IS THE ENGINE'S ONLY SOURCE (ROAD-3437 step 3): its MIDI table
+/// is built from `Discovery/midi/{id}/record`, re-creating the row key
+/// `{Input|Output}/Dev{portIndex}` from `extra.midi` and the row name from
+/// `address`. The record's fingerprint covers class, notes and extra, so a
+/// name that is both an input and an output must NOT say "Source" from one
+/// slot and "Destination" from the other — that would rewrite the record on
+/// every pass. Direction words therefore come from the whole set: input only
+/// → `MIDI Source`, output only → `MIDI Destination`, both → `MIDI Interface`
+/// (which `element.rs::KEYWORDS` on the NMOS bridge reads as both ways).
+/// `direction` / `portIndex` name the first slot, input before output.
+///
+/// An empty `ports` is a sighting good for its device id only (a departure).
+pub fn port_sighting(name: &str, ports: &[DeviceRecordExtraMidiPortsItem]) -> Sighting {
+    use DeviceRecordExtraMidiPortsItemDirection::{Input, Output};
+    let has = |d| ports.iter().any(|p| p.direction == d);
+    let (class, notes) = match (has(Input), has(Output)) {
+        (true, true) => ("MIDI Interface", "MIDI input and output port"),
+        (false, true) => ("MIDI Destination", "MIDI output port"),
+        _ => ("MIDI Source", "MIDI input port"),
+    };
+    let sighting = Sighting::new("midi", name).class(class).made_by("-", name).notes(notes);
+    let Some(first) = ports.first() else {
+        return sighting;
+    };
+    let direction = match first.direction {
+        Input => DeviceRecordExtraMidiDirection::Input,
+        Output => DeviceRecordExtraMidiDirection::Output,
+    };
+    sighting.extra(DeviceRecordExtra {
+        midi: Some(DeviceRecordExtraMidi { direction, port_index: first.port_index, ports: ports.to_vec() }),
+        ..Default::default()
+    })
+}
+
+/// Every slot of the current port set as `(sighting, attribute prefix)`,
+/// inputs then outputs. Both slots of one name carry the identical sighting,
+/// because the set of slots is computed per name BEFORE anything is sighted.
+pub fn port_sightings(base_topic: &str, inputs: &[String], outputs: &[String]) -> Vec<(Sighting, String)> {
+    let mut out = Vec::new();
+    for (is_input, list) in [(true, inputs), (false, outputs)] {
+        for (i, name) in list.iter().enumerate() {
+            out.push((port_sighting(name, &ports_of(name, inputs, outputs)), port_prefix(base_topic, is_input, i)));
+        }
+    }
+    out
+}
+
+/// Sight every current port through presence. Called on each port-set change
+/// by [`publish_devices_mqtt`] and on a timer by the bridge
+/// ([`RESIGHT_EVERY`]): the engine judges a port alive only while its
+/// `…/verified` proof is younger than 3 × the verify period, and the runner
+/// restates that proof only on a sighting. An unchanged port costs a map
+/// lookup — no record, no leaf is rewritten.
+pub fn resight(base_topic: &str, inputs: &[String], outputs: &[String]) {
+    for (sighting, prefix) in port_sightings(base_topic, inputs, outputs) {
+        presence::seen(&sighting, Some(&prefix));
+    }
+}
+
+/// How often the bridge re-sights its ports while the set is unchanged:
+/// inside the 60 s verify period `presence_inactive_after_s = 0` gives.
+pub const RESIGHT_EVERY: Duration = Duration::from_secs(30);
 
 /// What a shrinking port set does to the retained topics — proved without a broker.
 ///
@@ -350,8 +426,11 @@ mod retraction_tests {
     /// departure above is decided over both sides.
     #[test]
     fn input_and_output_of_one_name_share_a_presence_topic() {
-        assert_eq!(port_sighting("Fireface", true).device_id(), port_sighting("Fireface", false).device_id());
-        let topic = port_sighting("Fireface", true).topic().expect("a legal topic");
+        let one = vec!["Fireface".to_string()];
+        let both = port_sightings(BASE, &one, &one);
+        assert_eq!(both[0].0.device_id(), both[1].0.device_id());
+        assert_eq!(both[0].0.device_id(), port_sighting("Fireface", &[]).device_id());
+        let topic = both[0].0.topic().expect("a legal topic");
         assert!(topic.starts_with("APK.audio/Discovery/midi/"), "{topic}");
     }
 
@@ -360,5 +439,54 @@ mod retraction_tests {
     fn the_presence_link_hangs_under_the_port_attribute_prefix() {
         assert_eq!(port_prefix(BASE, true, 1), format!("{BASE}/Input/Dev1"));
         assert!(port_attribute_topics(BASE, false, 0)[0].starts_with(&port_prefix(BASE, false, 0)));
+    }
+
+    /// A name that is both an input and an output is ONE record, and both of
+    /// its slots sight it identically — class, notes and extra — so the
+    /// record never flip-flops between them.
+    #[test]
+    fn a_bidirectional_name_is_one_identical_record_from_both_slots() {
+        let inputs = vec!["Keystation".to_string(), "Fireface".to_string()];
+        let outputs = vec!["Fireface".to_string()];
+        let all = port_sightings(BASE, &inputs, &outputs);
+        assert_eq!(all.len(), 3);
+        let (from_input, input_prefix) = &all[1];
+        let (from_output, output_prefix) = &all[2];
+        assert_eq!(format!("{from_input:?}"), format!("{from_output:?}"), "the two slots disagree");
+        assert_eq!(input_prefix, &format!("{BASE}/Input/Dev1"));
+        assert_eq!(output_prefix, &format!("{BASE}/Output/Dev0"));
+        assert_eq!(from_input.device_class, "MIDI Interface");
+        let midi = from_input.extra.as_ref().and_then(|e| e.midi.clone()).expect("extra.midi");
+        assert_eq!(midi.direction, DeviceRecordExtraMidiDirection::Input);
+        assert_eq!(midi.port_index, 1, "the first slot is the input's Dev1");
+        assert_eq!(
+            midi.ports,
+            vec![
+                DeviceRecordExtraMidiPortsItem { direction: DeviceRecordExtraMidiPortsItemDirection::Input, port_index: 1 },
+                DeviceRecordExtraMidiPortsItem { direction: DeviceRecordExtraMidiPortsItemDirection::Output, port_index: 0 },
+            ]
+        );
+        // And the record, minus lastSeen, is the same text from either slot.
+        use apkaudio_contracts::device_publish::fingerprint;
+        assert_eq!(
+            fingerprint(&from_input.record_since(1, 1).unwrap()),
+            fingerprint(&from_output.record_since(1, 2).unwrap())
+        );
+    }
+
+    /// One-way ports keep their direction words and name their only slot.
+    #[test]
+    fn one_way_ports_name_their_only_slot() {
+        let inputs = vec!["Keystation".to_string()];
+        let outputs = vec!["Synth".to_string()];
+        let all = port_sightings(BASE, &inputs, &outputs);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].0.device_class, "MIDI Source");
+        assert_eq!(all[1].0.device_class, "MIDI Destination");
+        let out = all[1].0.extra.as_ref().and_then(|e| e.midi.clone()).expect("extra.midi");
+        assert_eq!((out.direction, out.port_index), (DeviceRecordExtraMidiDirection::Output, 0));
+        assert_eq!(out.ports.len(), 1);
+        assert_eq!(all[1].0.address, "Synth");
+        assert!(port_sightings(BASE, &[], &[]).is_empty());
     }
 }

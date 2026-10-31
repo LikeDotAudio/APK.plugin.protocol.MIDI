@@ -83,6 +83,23 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
     });
 
     let devices_root = device_root.clone();
+
+    // THE PORTS ARE RE-SIGHTED ON A TIMER (ROAD-3437 step 3). The callback
+    // below fires only on a CHANGE of the port set, but the engine judges a
+    // port alive only while its `…/verified` proof is fresh, and the runner
+    // restates the proof only on a sighting — so a steady keyboard would read
+    // dead after three verify periods. The timer re-says the current set
+    // through presence's own session; an unchanged port writes nothing but the
+    // period-limited proof.
+    let current: std::sync::Arc<std::sync::Mutex<(Vec<String>, Vec<String>)>> = Default::default();
+    let resight_set = current.clone();
+    let resight_root = device_root.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(apkaudio_midi::mqtt_publish::RESIGHT_EVERY);
+        let (inputs, outputs) = resight_set.lock().map(|g| g.clone()).unwrap_or_default();
+        apkaudio_midi::mqtt_publish::resight(&resight_root, &inputs, &outputs);
+    });
+
     let input_root = format!("{device_root}/Input");
     runtime.block_on(async move {
         let (midi_tx, mut midi_rx) = tokio::sync::mpsc::channel(100);
@@ -96,6 +113,9 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
                 .start_with(midi_tx, move |was: Option<&apkaudio_midi::MidiPorts>,
                                            ports: &apkaudio_midi::MidiPorts| {
                     let previous = was.map(|p| (p.inputs.clone(), p.outputs.clone()));
+                    if let Ok(mut set) = current.lock() {
+                        *set = (ports.inputs.clone(), ports.outputs.clone());
+                    }
                     if ports.is_empty() && previous.is_none() {
                         return;
                     }
