@@ -29,7 +29,7 @@ python3 -m py_compile ../../PLUGINS/PLUGIN.MIDI/SRC/Test/midi_tester.py
 
 ## Not automated
 
-- The monorepo CI builds and tests nothing here; this repository's `.github/workflows/ci.yml` runs the SDK's `plugin-ci.yml@sdk-v0.7`.
+- The monorepo CI builds and tests nothing here; this repository's `.github/workflows/ci.yml` runs the SDK's `plugin-ci.yml@sdk-v0.9`.
 - No registry: the image is built on each bench.
 - Playing a real controller into it is manual (`Test/midi_tester.py listen`).
 
@@ -55,3 +55,4 @@ Part of the plugin image (`apk-plugins:local`) as `Plugin-MIDI`; reaches the run
 
 Tested: `cd PODS/POD.THICK/DISCOVERY.Engine/SRC && cargo test -p apkaudio-midi` — 42 + 1 passed, no warnings.
 - **SDK tag `sdk-v0.7`** (a3d5a71 → dda1d62) — `SRC/Cargo.toml` (runner and contracts) and `.github/workflows/ci.yml` (`plugin-ci.yml@sdk-v0.7`). v0.7 carries the runner's `session`, `unkept` and `docker/plugin-volumes.yml`, so the standalone build the items above waited on now works. Verified 2026-10-31: `git archive HEAD`, extracted alone, `cd SRC && cargo test` 42 + 1 passed.
+- **SDK `sdk-v0.9`** (PLAN-3432.01) — `SRC/Cargo.toml` takes the SDK at `tag = "sdk-v0.9"`; `.github/workflows/ci.yml` calls `plugin-ci.yml@sdk-v0.9`. Verified 2026-10-31: the tree alone (`git archive`, no `.cargo` patch) against GitHub, `cargo test --workspace --locked` in `SRC` — 43 pass; one `apkaudio-contracts` in the lock.
