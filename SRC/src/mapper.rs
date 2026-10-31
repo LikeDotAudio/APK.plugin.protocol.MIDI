@@ -8,8 +8,6 @@
 // MIDI control changes and notes into APK.audio state topic updates.
 
 use apkaudio_contracts::topics::{self, TopicError};
-#[cfg(feature = "python")]
-use pyo3::prelude::*;
 use regex::Regex;
 use once_cell::sync::Lazy;
 
@@ -19,10 +17,9 @@ static RE_DIGITS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\d+").unwrap());
 
 /// The bus identifier for a MIDI port, from whatever the platform called it.
 ///
-/// Plain Rust rather than a `#[pyfunction]` body on purpose: the workspace lane
-/// builds with `--all-features`, which unifies pyo3 to `extension-module` and
-/// links no libpython, so a test that touches a `PyResult` cannot link. The
-/// translations live here and the pyo3 wrappers below are three lines each.
+/// Plain Rust. The pyo3 wrappers that sat beside these translations
+/// (`oamidimapper_rs`, for oaRustCore) are retired: the node links no plugin
+/// in-process since the 2026-10-30 audit, it talks to this one over the bus.
 pub fn sanitized_identifier(port_name: Option<&str>) -> String {
     let name = match port_name {
         Some(given) => given,
@@ -37,12 +34,6 @@ pub fn sanitized_identifier(port_name: Option<&str>) -> String {
     let result = collapsed.trim_matches('_').to_string();
 
     if result.is_empty() { "unknown".to_string() } else { result }
-}
-
-#[cfg(feature = "python")]
-#[pyfunction]
-fn sanitize_id(port_name: Option<String>) -> PyResult<String> {
-    Ok(sanitized_identifier(port_name.as_deref()))
 }
 
 /// The retained topic one MIDI event lands on, and the value it carries there.
@@ -72,16 +63,6 @@ pub fn topic_and_value(
     Ok((topic, carried))
 }
 
-/// The refusal reaches Python as a `ValueError` rather than a topic nobody
-/// binds: the caller passed a channel or a message type the tree cannot carry,
-/// and that is a fact about its input, not a transport failure.
-#[cfg(feature = "python")]
-#[pyfunction]
-fn midi_to_topic(dev_id: String, message_type: String, channel: u8, note_or_cc: u8, value: u8) -> PyResult<(String, u8)> {
-    topic_and_value(&dev_id, &message_type, channel, note_or_cc, value)
-        .map_err(|bad| PyErr::new::<pyo3::exceptions::PyValueError, _>(bad.to_string()))
-}
-
 /// The first run of digits in a topic segment, or 0 when it carries none.
 pub fn first_number(topic_part: &str) -> u8 {
     RE_DIGITS
@@ -90,27 +71,9 @@ pub fn first_number(topic_part: &str) -> u8 {
         .unwrap_or(0)
 }
 
-#[cfg(feature = "python")]
-#[pyfunction]
-fn parse_channel_and_val(topic_part: String) -> PyResult<u8> {
-    Ok(first_number(&topic_part))
-}
-
-#[cfg(feature = "python")]
-#[pymodule]
-// Inline comment: Logic for oamidimapper_rs
-pub fn oamidimapper_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(sanitize_id, m)?)?;
-    m.add_function(wrap_pyfunction!(midi_to_topic, m)?)?;
-    m.add_function(wrap_pyfunction!(parse_channel_and_val, m)?)?;
-    Ok(())
-}
 
 
-// These exercise the two pure translations this crate owns. They must not
-// `unwrap()` a `PyResult`: the workspace lane builds with `--all-features`, which
-// unifies pyo3 to `extension-module` — no libpython is linked, so anything that
-// reaches `PyErr`'s Debug impl leaves `PyExc_TypeError` undefined at link time.
+// These exercise the two pure translations this crate owns.
 
 #[cfg(test)]
 mod tests {

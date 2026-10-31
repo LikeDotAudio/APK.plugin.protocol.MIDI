@@ -1,0 +1,29 @@
+{
+  "_note": "PLUGIN.MIDI bus grammar (src/wire.rs), version 1. `root` is apkaudio_contracts::topics::protocols(\"midi\", [\"Device\"]); topics below are relative to it. output: what a bus publish becomes on a port (bytes, or refused). input: what a port message becomes on the bus (path under Input/Dev<n>/, payload). Input publishes are unretained. GUI senders and CSV writers may test against this file.",
+  "version": 1,
+  "root": "APK.audio/System/Protocols/midi/Device",
+  "output": [
+    {"topic": "Output/Dev1/Channel1/Note/60", "payload": "100", "port": 1, "bytes": [144, 60, 100]},
+    {"topic": "Output/Dev1/Channel2/Note/60", "payload": "0", "port": 1, "bytes": [129, 60, 0]},
+    {"topic": "Output/Dev0/Channel16/ControlChange/7", "payload": "64", "port": 0, "bytes": [191, 7, 64]},
+    {"topic": "Output/Dev2/Channel1/ProgramChange", "payload": "5", "port": 2, "bytes": [192, 5, 0]},
+    {"topic": "Output/Dev1/Channel1/PitchBend", "payload": "8192", "port": 1, "bytes": [224, 0, 64]},
+    {"topic": "Output/Dev1/Channel0/Note/1", "payload": "1", "port": 1, "bytes": [144, 1, 1]},
+    {"topic": "Output/Dev4/SysEx", "payload": "F0 00 00 66 05 00 12 00 48 F7", "port": 4, "bytes": [240, 0, 0, 102, 5, 0, 18, 0, 72, 247]},
+    {"topic": "Output/Dev4/SysEx", "payload": "f07e7f0601f7", "port": 4, "bytes": [240, 126, 127, 6, 1, 247]},
+    {"topic": "Output/Dev4/SysEx", "payload": "F0 00 80 F7", "refused": true},
+    {"topic": "Output/Dev4/SysEx", "payload": "90 3C 40", "refused": true},
+    {"topic": "Output/Dev1/Channel17/Note/60", "payload": "100", "refused": true},
+    {"topic": "Output/Dev1/Channel1/Unknown/1", "payload": "1", "refused": true},
+    {"topic": "Output/Device1/Channel1/Note/60", "payload": "1", "refused": true}
+  ],
+  "input": [
+    {"bytes": [144, 60, 100], "path": "Channel1/Note/60", "payload": "100"},
+    {"bytes": [128, 60, 64], "path": "Channel1/Note/60", "payload": "0"},
+    {"bytes": [191, 7, 64], "path": "Channel16/ControlChange/7", "payload": "64"},
+    {"bytes": [192, 5], "path": "Channel1/ProgramChange", "payload": "5"},
+    {"bytes": [224, 0, 64], "path": "Channel1/PitchBend", "payload": "8192"},
+    {"bytes": [248], "path": "Channel9/Raw/240", "payload": "0"},
+    {"bytes": [240, 0, 0, 102, 5, 0, 18, 0, 72, 247], "path": "SysEx", "payload": "F0 00 00 66 05 00 12 00 48 F7"}
+  ]
+}

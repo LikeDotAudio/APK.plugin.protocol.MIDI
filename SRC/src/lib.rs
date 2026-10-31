@@ -1,10 +1,5 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
-// ONE lint, and only with `--features python`: pyo3 0.21's `#[pyfunction]` /
-// `#[pymethods]` expansion calls unsafe fns without an unsafe block, which
-// edition 2024 reports as `unsafe_op_in_unsafe_fn` — sixteen warnings, none of
-// them this crate's code. The same allow apkaudio-aes70 carries for its door.
-#![cfg_attr(feature = "python", allow(unsafe_op_in_unsafe_fn))]
 use midir::{MidiInput, MidiInputConnection, Ignore};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -502,12 +497,14 @@ impl MidiAgent {
     }
 }
 
-#[cfg(feature = "python")]
-pub mod engine;
-
-// NOT gated: the translations are plain Rust and `self_test` reads two of
-// them. Only the `#[pyfunction]` wrappers inside it are. PLAN-645.01.
+// `engine` (the pyo3 `MidiEngine` oaRustCore mounted as `midi_engine`) IS
+// RETIRED with the `python` feature (audit 2026-10-30): NODE.BareMetal links no
+// plugin in-process any more, and it was a second MIDI I/O path beside
+// `MidiAgent`. Bench testing goes over the bus: SRC/Test/midi_tester.py.
 pub mod mapper;
+
+/// The bus grammar of a MIDI event, both ways (`wire`).
+pub mod wire;
 
 pub mod scan;
 

@@ -9,6 +9,7 @@
 //! longer the process that serves the web API.
 
 use apk_plugin_runner::republish::{publisher, republish, PublishTally};
+use apkaudio_midi::wire;
 
 /// How long the pump waits for a MIDI event before it comes round to tick
 /// anyway. Well inside the runner's default 120 s stall window.
@@ -29,45 +30,6 @@ fn main() {
         },
         vec![("run_midi_bridge", Box::new(|host: String, port: u16| run_midi_bridge(&host, port)))],
     )
-}
-
-/// `…/Output/Dev1/Channel1/Note/60` + payload → raw MIDI bytes, or `None` for a
-/// topic that names no message this bridge knows how to send.
-fn output_message(topic: &str, payload: &str) -> Option<(usize, Vec<u8>, u8)> {
-    if !topic.contains("/Output/Dev") {
-        return None;
-    }
-    let parts: Vec<&str> = topic.split('/').collect();
-    // THE LEVEL AFTER `Output`, NOT THE FIRST ONE STARTING `Dev`. The
-    // orchestrator's listener searched for the first `Dev…` level, and in
-    // `…/midi/Device/Output/Dev1` that is `Device` — whose `ice` never parsed,
-    // so every output press was dropped without a line. Fixed in the move.
-    let dev_idx = parts.iter().position(|&p| p == "Output")? + 1;
-    if !parts.get(dev_idx)?.starts_with("Dev") {
-        return None;
-    }
-    let port_idx = parts[dev_idx].trim_start_matches("Dev").parse::<usize>().ok()?;
-    if !(dev_idx + 2 < parts.len() && parts[dev_idx + 1].starts_with("Channel")) {
-        return None;
-    }
-    let channel_display = parts[dev_idx + 1].trim_start_matches("Channel").parse::<u8>().ok()?;
-    // Channel1 on the bus is channel 0 on the wire.
-    let channel = channel_display.saturating_sub(1);
-    let message_type = parts[dev_idx + 2];
-    let data1 = parts.get(dev_idx + 3).and_then(|d| d.parse::<u8>().ok()).unwrap_or(0);
-    let value = payload.parse::<u8>().unwrap_or(0);
-    let raw = match message_type {
-        "Note" if value > 0 => vec![144 | channel, data1, value],
-        "Note" => vec![128 | channel, data1, 0],
-        "ControlChange" => vec![176 | channel, data1, value],
-        "ProgramChange" => vec![192 | channel, value, 0],
-        "PitchBend" => {
-            let pval = payload.parse::<u16>().unwrap_or(0);
-            vec![224 | channel, (pval & 0x7F) as u8, ((pval >> 7) & 0x7F) as u8]
-        }
-        _ => return None,
-    };
-    Some((port_idx, raw, value))
 }
 
 fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
@@ -100,27 +62,24 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
 
     let output_agent = midi_agent.clone();
     std::thread::spawn(move || {
-        // Paced: an unpaced refusal here reconnects inside the same millisecond.
-        apkaudio_contracts::broker_backoff::drain(
-            "midi-listener",
-            mqtt_connection.iter(),
-            |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
-            |notification| {
-                if let rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) = &notification {
-                    if let Err(why) = subscriber.try_subscribe(midi_out.as_str(), rumqttc::QoS::AtLeastOnce) {
-                        eprintln!("🎹❌ [MIDI AGENT] could not subscribe to {midi_out} -- {why}; \
-                                   MIDI OUTPUT is deaf until the next connect, input still republishes.");
-                    }
+        // Paced by the runner's session pacing (`broker_backoff`): an unpaced
+        // refusal here reconnects inside the same millisecond.
+        for notification in apk_plugin_runner::session::paced("midi:listener", &mut mqtt_connection) {
+            if let rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) = &notification {
+                if let Err(why) = subscriber.try_subscribe(midi_out.as_str(), rumqttc::QoS::AtLeastOnce) {
+                    eprintln!("🎹❌ [MIDI AGENT] could not subscribe to {midi_out} -- {why}; \
+                               MIDI OUTPUT is deaf until the next connect, input still republishes.");
                 }
-                if let rumqttc::Event::Incoming(rumqttc::Packet::Publish(publish)) = notification {
-                    let payload = String::from_utf8_lossy(&publish.payload).trim().to_string();
-                    if let Some((port_idx, raw_midi, value)) = output_message(&publish.topic, &payload) {
-                        println!("   📡 [MIDI MQTT] ⮞ Output on Dev{} -> {} = {}", port_idx, publish.topic, value);
-                        let _ = output_agent.send(port_idx, &raw_midi);
-                    }
+            }
+            if let rumqttc::Event::Incoming(rumqttc::Packet::Publish(publish)) = notification {
+                let payload = String::from_utf8_lossy(&publish.payload).trim().to_string();
+                // The grammar, SysEx included, is `apkaudio_midi::wire` (vectors/midi_wire.json).
+                if let Some((port_idx, raw_midi)) = wire::output_message(&publish.topic, &payload) {
+                    println!("   📡 [MIDI MQTT] ⮞ Output on Dev{} -> {} = {}", port_idx, publish.topic, payload);
+                    let _ = output_agent.send(port_idx, &raw_midi);
                 }
-            },
-        );
+            }
+        }
     });
 
     let devices_root = device_root.clone();
@@ -173,18 +132,15 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
             let Some(port_idx) = midi_event.value.get("port_index").and_then(|v| v.as_u64()) else {
                 continue;
             };
-            let channel = midi_event.value.get("channel").and_then(|v| v.as_u64()).unwrap_or(0) + 1;
-            let command = midi_event.value.get("command").and_then(|v| v.as_u64()).unwrap_or(0);
-            let data1 = midi_event.value.get("data1").and_then(|v| v.as_u64()).unwrap_or(0);
-            let data2 = midi_event.value.get("data2").and_then(|v| v.as_u64()).unwrap_or(0);
-
-            let (subtopic, payload_val) = match command {
-                128 => (format!("Channel{}/Note/{}", channel, data1), 0),
-                144 => (format!("Channel{}/Note/{}", channel, data1), data2),
-                176 => (format!("Channel{}/ControlChange/{}", channel, data1), data2),
-                192 => (format!("Channel{}/ProgramChange", channel), data1),
-                224 => (format!("Channel{}/PitchBend", channel), (data2 << 7) | data1),
-                _ => (format!("Channel{}/Raw/{}", channel, command), data1),
+            let raw: Vec<u8> = midi_event
+                .value
+                .get("raw")
+                .and_then(|v| v.as_array())
+                .map(|bytes| bytes.iter().filter_map(|b| b.as_u64()).map(|b| b as u8).collect())
+                .unwrap_or_default();
+            // SysEx included (`Input/Dev<n>/SysEx`, hex): `apkaudio_midi::wire`.
+            let Some((subtopic, payload_val)) = wire::input_message(&raw) else {
+                continue;
             };
 
             let topic = format!("{input_root}/Dev{port_idx}/{subtopic}");
@@ -198,20 +154,14 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
 
 #[cfg(test)]
 mod tests {
-    use super::output_message;
+    use super::wire::output_message;
 
-    /// The translation the orchestrator's listener did inline, byte for byte.
+    /// The translation the orchestrator's listener did inline, byte for byte —
+    /// now `apkaudio_midi::wire`, whose vector file holds the full table.
     #[test]
     fn output_topics_become_the_bytes_the_old_listener_sent() {
         let base = format!("{}/Output", apkaudio_midi::device_root());
-        assert_eq!(output_message(&format!("{base}/Dev1/Channel1/Note/60"), "100"), Some((1, vec![144, 60, 100], 100)));
-        assert_eq!(output_message(&format!("{base}/Dev1/Channel2/Note/60"), "0"), Some((1, vec![129, 60, 0], 0)));
-        assert_eq!(output_message(&format!("{base}/Dev0/Channel16/ControlChange/7"), "64"), Some((0, vec![191, 7, 64], 64)));
-        assert_eq!(output_message(&format!("{base}/Dev2/Channel1/ProgramChange"), "5"), Some((2, vec![192, 5, 0], 5)));
-        assert_eq!(output_message(&format!("{base}/Dev1/Channel1/PitchBend"), "8192"), Some((1, vec![224, 0, 64], 0)));
-        // Channel0 was clamped to wire channel 0, not wrapped.
-        assert_eq!(output_message(&format!("{base}/Dev1/Channel0/Note/1"), "1"), Some((1, vec![144, 1, 1], 1)));
+        assert_eq!(output_message(&format!("{base}/Dev1/Channel1/Note/60"), "100"), Some((1, vec![144, 60, 100])));
         assert_eq!(output_message(&format!("{base}/Dev1/Channel1/Unknown/1"), "1"), None);
-        assert_eq!(output_message(&format!("{}/Input/Dev1/Channel1/Note/60", apkaudio_midi::device_root()), "1"), None);
     }
 }

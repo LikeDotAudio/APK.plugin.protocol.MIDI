@@ -6,8 +6,7 @@ How it is built, tested and shipped, and where it lands.
 
 ## Build
 
-- **No Dockerfile of its own.** `apk-midi` is built into the shared plugin image `apk-plugins:local` by `PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile`, whose build stage installs the ALSA headers `midir` needs (`cargo build --release --locked --bins --keep-going` over the `DISCOVERY.Engine/SRC` workspace, of which `SRC/` is a member). A crate that fails to compile becomes a sleeping stub listed in `/usr/local/bin/FAILED`. The `python` feature is never turned on there.
-- **The Python door** is built only as part of oaRustCore. The NODE.BareMetal image builds that wheel with maturin and installs it, and its build fails if `oaRustCore.midi_engine` or `oaRustCore.midi_mapper` does not import. Off the image: `maturin build --release -o /tmp/wheels -m PODS/POD.THICK/NODE.BareMetal/SRC/Core/Cargo.toml` (checked 2026-10-30: the wheel builds).
+- **No Dockerfile of its own.** `apk-midi` is built into the shared plugin image `apk-plugins:local` by `PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile`, whose build stage installs the ALSA headers `midir` needs (`cargo build --release --locked --bins --keep-going` over the `DISCOVERY.Engine/SRC` workspace, of which `SRC/` is a member). A crate that fails to compile becomes a sleeping stub listed in `/usr/local/bin/FAILED`.
 
 ## Test
 
@@ -16,7 +15,7 @@ By hand, before a push — nothing runs these automatically:
 ```sh
 cd PODS/POD.THICK/DISCOVERY.Engine/SRC
 cargo test -p apkaudio-midi
-cargo check -p apkaudio-midi --features python
+python3 -m py_compile ../../PLUGINS/PLUGIN.MIDI/SRC/Test/midi_tester.py
 ```
 
 `python3 .apk.scripts/smoke.py PODS/POD.THICK/PLUGINS/PLUGIN.MIDI` writes [SMOKE.md](../%F0%9F%A7%A9Manual%20and%20Artifacts/SMOKE.md).
@@ -30,6 +29,23 @@ cargo check -p apkaudio-midi --features python
 
 ## Not automated
 
-- The monorepo CI builds and tests nothing here (`.github/workflows/ci.yml` only deploys the website).
+- The monorepo CI builds and tests nothing here; this repository's `.github/workflows/ci.yml` runs the SDK's `plugin-ci.yml@sdk-v0.5`.
 - No registry: the image is built on each bench.
-- The `--features python` check and the oaRustCore wheel are manual; so is playing a real controller into it.
+- Playing a real controller into it is manual (`Test/midi_tester.py listen`).
+
+## Delivered from the 2026-10-30 audit
+
+Part of the plugin image (`apk-plugins:local`) as `Plugin-MIDI`; reaches the running container on the next `up-stack.sh` of the plugins (needs owner).
+
+- **Scanner on the runner's session** — `src/mqtt_publish.rs` `publish_devices_mqtt` opens `Session::new("midi", "scanner")` (unique client id, credentials, keep-alive) and drains through `session::paced`; the bin's output listener drains through `paced` too. The `sdk-v0.5` pin is served by the engine `[patch]` (Kept by design); standalone needs the next SDK tag (needs owner).
+- **Topic roots from the contract** — every runtime topic hangs off `device_root()` (`topics::protocols`); the test fixture `BASE` is held equal to it by `the_fixture_root_is_the_contract_s`.
+- **Output/Input grammar as a contract vector** — `src/wire.rs` + `SRC/vectors/midi_wire.json` (version 1, root = the contract's): 13 output and 7 input cases, run by `every_output_vector_holds` / `every_input_vector_holds`; GUI senders can test against the same file. Kept in this repository (the grammar's owner) rather than the SDK.
+- **SysEx both ways** (handoff from S02-capture) — `Input/Dev<n>/SysEx` (hex `F0 … F7`, unretained) and `Output/Dev<n>/SysEx` (validated: F0…F7, 7-bit data); `sysex_round_trips`. Channel past 16 on Output is refused instead of corrupting the status byte.
+- **One `midi_tester.py`** — the NODE.BareMetal copy is already gone; `SRC/Test/midi_tester.py` now tests over the bus (`list`/`listen`/`send`, topics from the vector file) instead of importing the retired oaRustCore `midi_engine` (handoff from W04). `py_compile` and a topic check run.
+- **pyo3 doors retired** — `src/engine.rs` and the `mapper.rs` `#[pyfunction]`s deleted, `python` feature and `pyo3`/`crossbeam-channel` dropped: NODE.BareMetal links no plugin in-process (its Core/Cargo.toml says so).
+- **Version means something** — crate `0.2.0` for the bus change (SysEx, pyo3 gone); policy in PRINCIPLES.md. The engine `Cargo.lock` records the new version (handoff to DISCOVERY.Engine to commit it). Tags: needs owner.
+- **CI pinned** — `plugin-ci.yml@sdk-v0.5`.
+- **Shared volumes included** — compose includes `plugin-volumes.yml`; `docker compose config` byte-identical.
+- **Compose `extends` plugin-base.yml / patched image** — Kept by design (PRINCIPLES.md).
+
+Tested: `cd PODS/POD.THICK/DISCOVERY.Engine/SRC && cargo test -p apkaudio-midi` — 42 + 1 passed, no warnings.

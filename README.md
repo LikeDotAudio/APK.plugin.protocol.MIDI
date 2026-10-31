@@ -46,7 +46,11 @@ enumeration order; channels are 1-based on the bus, 0-based on the wire.
 | `Input/Dev{n}/Channel{c}/ProgramChange` | out | no | program |
 | `Input/Dev{n}/Channel{c}/PitchBend` | out | no | 14-bit value |
 | `Input/Dev{n}/Channel{c}/Raw/{status}` | out | no | data1 |
-| `Output/Dev{n}/Channel{c}/{Note/{note} \| ControlChange/{cc} \| ProgramChange \| PitchBend}` | in | — | the value; Note `0` sends note-off |
+| `Input/Dev{n}/SysEx` | out | no | the whole message, hex bytes `F0 … F7` |
+| `Output/Dev{n}/Channel{c}/{Note/{note} \| ControlChange/{cc} \| ProgramChange \| PitchBend}` | in | — | the value; Note `0` sends note-off; past `Channel16` refused |
+| `Output/Dev{n}/SysEx` | in | — | hex bytes, `F0 … F7`, 7-bit data between (else refused) |
+
+The grammar is `SRC/src/wire.rs`, pinned by the vector file `SRC/vectors/midi_wire.json` (version 1) — a GUI sender or a capture tool can test itself against the same table.
 | `APK.audio/Discovery/midi/{deviceId}` | out | yes | presence, one document per port **name** (both directions share it); departures only |
 
 Plus what every runner plugin has under `APK.audio/System/Protocols/midi/…` —
@@ -60,7 +64,6 @@ Compiled into the binary; `APK_PLUGIN_CONFIG=<file>` overrides it.
 |---|---|---|
 | `enabled` | `true` | the runner's config publication |
 | `topic` | `APK.audio/System/Protocols/midi` | the runner (`module_topic`) |
-| `input_port`, `output_port` | `auto` | **nothing** — the bridge attaches to every port (`MidiAgent::new(None)`) |
 | `presence_protocols` | `midi` | `apk_plugin_runner::presence` |
 | `presence_inactive_after_s` | `0` — departures only: the supervisor says a port once when it appears and once when it leaves | `apk_plugin_runner::presence` |
 
@@ -80,20 +83,13 @@ reads offline and empties the panel. The panel's Direction field reads `type`.
 
 ## Other code in this crate
 
-* `src/engine.rs` — a `pyo3` MIDI engine (`oamidiengine_rs`), compiled only with
-  `--features python`; `src/mapper.rs` has `pyo3` bindings behind the same
-  feature. Nothing in the container uses either; oaRustCore
-  (`NODE.BareMetal/SRC/Core`) links them as its `midi_engine` / `midi_mapper`
-  submodules, and the NODE.BareMetal image builds and installs oaRustCore.
 * `src/scan.rs` — one-shot port enumeration per side, used by the self test.
-* `Test/midi_tester.py` — a manual script (`list`, `listen`, `publish`,
-  `daemon`) against `oamidiengine_rs`, which exists once oaRustCore is
-  imported. In `Node-BareMetal` it is installed; elsewhere build it by hand, once:
-  `maturin build --release -o /tmp/wheels -m PODS/POD.THICK/NODE.BareMetal/SRC/Core/Cargo.toml`,
-  `pip install --target /tmp/oarust /tmp/wheels/oarustcore-*.whl`, then
-  `PYTHONPATH=/tmp/oarust python3 …/Test/midi_tester.py list`. Checked
-  2026-10-30: the wheel built and `list` named this bench's four inputs and
-  four outputs.
+* `Test/midi_tester.py` — a bench tool OVER THE BUS (`list`, `listen`, `send
+  --note/--cc/--program/--bend/--sysex`), against a running `Plugin-MIDI`; its
+  topics come from `SRC/vectors/midi_wire.json`. Needs `paho-mqtt`.
+* No `python` feature (audit 2026-10-30): the pyo3 `oamidiengine_rs` /
+  `oamidimapper_rs` doors oaRustCore mounted are retired — the node links no
+  plugin in-process and talks to this one over the bus.
 
 ## Build, run, test
 
@@ -105,9 +101,7 @@ COMPOSE_PROFILES=control docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.MIDI/D
 The self test (`src/self_test.rs`, module `midi`) checks that the self-test
 topics build, `config.ini` names the module, and a port name — even an empty
 one — becomes a legal topic segment. Last checked 2026-10-30: `cargo test -p
-apkaudio-midi` — 35 + 1 passed, and `cargo check -p apkaudio-midi --features
-python` — clean, no warnings (its `crossbeam-channel 0.5.17` had to be fetched
-once; offline afterwards).
+apkaudio-midi` — 42 + 1 passed, no warnings.
 
 ## Philosophy
 

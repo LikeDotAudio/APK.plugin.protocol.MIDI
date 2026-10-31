@@ -2,7 +2,8 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 use apk_plugin_runner::presence;
 use apkaudio_contracts::device_publish::Sighting;
-use rumqttc::{Client, MqttOptions, QoS};
+use apk_plugin_runner::session::{Session, paced};
+use rumqttc::QoS;
 use std::time::Duration;
 
 /// Every retained attribute topic the port at `index` owns, in publish order.
@@ -140,36 +141,32 @@ pub fn publish_devices_mqtt(
     outputs: Vec<String>,
     previous: Option<(Vec<String>, Vec<String>)>,
 ) -> Result<(), String> {
-    let mut mqttoptions = MqttOptions::new("apkaudio-midi-scanner", broker_ip, port);
-    mqttoptions.set_keep_alive(Duration::from_secs(30));
-    if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
-        mqttoptions.set_credentials(username, password);
-    }
-    
-    let (client, mut connection) = Client::new(mqttoptions, 10);
+    // THE RUNNER'S SESSION (audit 2026-10-30): client id, credentials and
+    // keep-alive decided once, for every agent. The id is unique per node AND
+    // per process (`apk-midi-scanner-<node>-<pid>-<nonce>`), which retires the
+    // collision below by construction as well as by the drain's end.
+    let session = Session::new("midi", "scanner").to(broker_ip, port).capacity(10);
+    let label = session.label();
+    let (client, mut connection) = session.connect();
 
-    // THE DRAIN MUST END WHEN THIS FUNCTION DOES. `drain` runs for as long as
-    // its iterator yields, and a rumqttc event loop never stops yielding: it
-    // holds a sender to its own request queue, so dropping `client` does not
-    // close it, and a connection the broker drops is simply reconnected. Every
-    // call used to leave one of these behind, all sharing the client id
-    // `apkaudio-midi-scanner` — and a broker that sees a second client with the
-    // same id closes the first, which reconnects and closes the second. Sixteen
-    // of them were measured on 2026-09-17 (PLAN-3319.01) taking turns about 126
-    // times a second on Storage-Broker: 1.3 % of a core in this container for
-    // a publish that had finished hours before. `finished` is raised after the
-    // flush below and the disconnect's own event is what lets the loop see it.
+    // THE DRAIN MUST END WHEN THIS FUNCTION DOES. A rumqttc event loop never
+    // stops yielding: it holds a sender to its own request queue, so dropping
+    // `client` does not close it, and a connection the broker drops is simply
+    // reconnected. Every call used to leave one of these behind, all sharing
+    // the client id `apkaudio-midi-scanner` — and a broker that sees a second
+    // client with the same id closes the first, which reconnects and closes the
+    // second. Sixteen of them were measured on 2026-09-17 (PLAN-3319.01) taking
+    // turns about 126 times a second on Storage-Broker. `finished` is raised
+    // after the flush below and the disconnect's own event is what lets the
+    // loop see it. Paced by `broker_backoff` through the session's `paced`.
     let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let running = finished.clone();
     std::thread::spawn(move || {
-        apkaudio_contracts::broker_backoff::drain(
-            "midi",
-            connection
-                .iter()
-                .take_while(move |_| !running.load(std::sync::atomic::Ordering::Relaxed)),
-            |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
-            |_| {},
-        );
+        for _ in paced(&label, &mut connection) {
+            if running.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+        }
     });
 
     let mut count = 0;
@@ -260,7 +257,14 @@ pub fn port_sighting(name: &str, is_input: bool) -> Sighting {
 mod retraction_tests {
     use super::*;
 
+    /// The fixture's root — held to the contract's by `the_fixture_root_is_the_contract_s`,
+    /// so it is the expected value of `device_root()`, not a second spelling of it.
     const BASE: &str = "APK.audio/System/Protocols/midi/Device";
+
+    #[test]
+    fn the_fixture_root_is_the_contract_s() {
+        assert_eq!(BASE, crate::device_root());
+    }
 
     /// THE PLAN'S CLOSE CONDITION. Two ports, then one, and the topics the
     /// vanished port owned are named for retraction rather than left standing.
