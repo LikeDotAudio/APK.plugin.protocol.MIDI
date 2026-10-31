@@ -29,6 +29,10 @@ services:
     # WHAT THIS IS, said by the container itself (PLAN-3409.01): DockTor reads
     # these with docker inspect, so its purpose and endpoint panes keep no list.
     labels:
+      # HOW THE DISCOVERY ENGINE RAISES IT (ROAD-3437 step 3A): its launch table
+      # is these two labels, equal to config.ini [midi] raise/serves (check.sh raise-labels).
+      audio.apk.raise: "on-sighting"
+      audio.apk.serves: "midi"
       audio.apk.purpose: "The MIDI bridge: ports <-> MQTT"
       audio.apk.purpose.what: "apk-midi on the compose bridge with /dev/snd, holding the ALSA sequencer: input from MIDI ports is published under .../midi/Device/Input/..., and .../midi/Device/Output/# is sent to the ports."
       audio.apk.purpose.why: "It is the only container that holds the ALSA sequencer, so a MIDI control surface reaches the bus through this and nothing else."
