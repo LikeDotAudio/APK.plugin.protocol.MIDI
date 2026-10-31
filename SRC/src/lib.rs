@@ -520,6 +520,30 @@ pub mod scan;
 // a trap for whoever revives it. What it was reaching for is `MidiAgent`, which
 // supervises the attachment instead of taking one snapshot of it.
 pub mod mqtt_publish;
+
+/// `APK.audio/System/Protocols/midi/Device` — the midiDeviceTree root every
+/// port family hangs off (`{root}/Input/Dev{n}/...`, `{root}/Output/Dev{n}/...`).
+///
+/// **Derived, never typed** (RP-07, LOOSE-sdk-plugin-midi):
+/// `apkaudio_contracts::topics::protocols` owns the
+/// `System/Protocols/{proto}/{...path}` shape. The bridge used to spell this
+/// root out four times, one of them a `format!` on the hot input path; a
+/// rename of the tree would have left input and output on different roots.
+/// Both segments are literals of this crate, so the contract's refusal is
+/// unreachable.
+pub fn device_root() -> String {
+    apkaudio_contracts::topics::protocols("midi", &["Device"])
+        .expect("`midi` and `Device` are plain segments the contract cannot refuse")
+}
+
+#[cfg(test)]
+mod device_root_tests {
+    /// The root is the contract's own spelling of the midiDeviceTree.
+    #[test]
+    fn the_device_root_is_the_contract_protocols_root() {
+        assert_eq!(super::device_root(), "APK.audio/System/Protocols/midi/Device");
+    }
+}
 // `mqtt_listen` WAS HERE AND IT IS GONE TOO — a three-line `listen_mqtt` that
 // printed "Subscribing to …" and subscribed to nothing, with no caller in this
 // crate, the binary or oaRustCore. A function named for a subscription that

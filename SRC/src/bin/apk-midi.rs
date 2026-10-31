@@ -93,7 +93,9 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
     // MIDI OUTPUT deaf after the first broker restart. A refusal still does NOT
     // stop the bridge: the input half does not depend on it, and killing a
     // working half to punish a broken one turns one silent failure into two.
-    const MIDI_OUT: &str = "APK.audio/System/Protocols/midi/Device/Output/#";
+    // One root, from the contract, for every topic this bridge reads or writes.
+    let device_root = apkaudio_midi::device_root();
+    let midi_out = format!("{device_root}/Output/#");
     let subscriber = mqtt_client.clone();
 
     let output_agent = midi_agent.clone();
@@ -105,8 +107,8 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
             |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
             |notification| {
                 if let rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) = &notification {
-                    if let Err(why) = subscriber.try_subscribe(MIDI_OUT, rumqttc::QoS::AtLeastOnce) {
-                        eprintln!("🎹❌ [MIDI AGENT] could not subscribe to {MIDI_OUT} -- {why}; \
+                    if let Err(why) = subscriber.try_subscribe(midi_out.as_str(), rumqttc::QoS::AtLeastOnce) {
+                        eprintln!("🎹❌ [MIDI AGENT] could not subscribe to {midi_out} -- {why}; \
                                    MIDI OUTPUT is deaf until the next connect, input still republishes.");
                     }
                 }
@@ -121,6 +123,8 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
         );
     });
 
+    let devices_root = device_root.clone();
+    let input_root = format!("{device_root}/Input");
     runtime.block_on(async move {
         let (midi_tx, mut midi_rx) = tokio::sync::mpsc::channel(100);
 
@@ -139,12 +143,13 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
                     // `publish_devices_mqtt` opens a client and sleeps half a
                     // second to flush it, so it does not run on a tokio worker.
                     let (host, port) = (dev_host.clone(), dev_port);
+                    let root = devices_root.clone();
                     let (inputs, outputs) = (ports.inputs.clone(), ports.outputs.clone());
                     tokio::task::spawn_blocking(move || {
                         let _ = apkaudio_midi::mqtt_publish::publish_devices_mqtt(
                             &host,
                             port,
-                            "APK.audio/System/Protocols/midi/Device",
+                            &root,
                             inputs,
                             outputs,
                             previous,
@@ -182,7 +187,7 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
                 _ => (format!("Channel{}/Raw/{}", channel, command), data1),
             };
 
-            let topic = format!("APK.audio/System/Protocols/midi/Device/Input/Dev{}/{}", port_idx, subtopic);
+            let topic = format!("{input_root}/Dev{port_idx}/{subtopic}");
             let payload = payload_val.to_string();
             if republish(&mqtt_client, &mut midi_failures, &topic, &payload) {
                 println!("   📡 [MIDI MQTT] ⮜ Input on Dev{} -> {} = {}", port_idx, subtopic, payload_val);
@@ -198,7 +203,7 @@ mod tests {
     /// The translation the orchestrator's listener did inline, byte for byte.
     #[test]
     fn output_topics_become_the_bytes_the_old_listener_sent() {
-        let base = "APK.audio/System/Protocols/midi/Device/Output";
+        let base = format!("{}/Output", apkaudio_midi::device_root());
         assert_eq!(output_message(&format!("{base}/Dev1/Channel1/Note/60"), "100"), Some((1, vec![144, 60, 100], 100)));
         assert_eq!(output_message(&format!("{base}/Dev1/Channel2/Note/60"), "0"), Some((1, vec![129, 60, 0], 0)));
         assert_eq!(output_message(&format!("{base}/Dev0/Channel16/ControlChange/7"), "64"), Some((0, vec![191, 7, 64], 64)));
@@ -207,6 +212,6 @@ mod tests {
         // Channel0 was clamped to wire channel 0, not wrapped.
         assert_eq!(output_message(&format!("{base}/Dev1/Channel0/Note/1"), "1"), Some((1, vec![144, 1, 1], 1)));
         assert_eq!(output_message(&format!("{base}/Dev1/Channel1/Unknown/1"), "1"), None);
-        assert_eq!(output_message("APK.audio/System/Protocols/midi/Device/Input/Dev1/Channel1/Note/60", "1"), None);
+        assert_eq!(output_message(&format!("{}/Input/Dev1/Channel1/Note/60", apkaudio_midi::device_root()), "1"), None);
     }
 }
