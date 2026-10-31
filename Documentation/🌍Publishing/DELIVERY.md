@@ -33,6 +33,11 @@ python3 -m py_compile ../../PLUGINS/PLUGIN.MIDI/SRC/Test/midi_tester.py
 - No registry: the image is built on each bench.
 - Playing a real controller into it is manual (`Test/midi_tester.py listen`).
 
+## Delivered 2026-10-31: portable file names (no `:` `|` or case twins)
+
+- The monorepo now checks out on Windows and macOS: no tracked name holds `<>:"|?*`, a trailing dot or space, a device name or a case-only twin. Colon folders became dot folders (the POD.x convention).
+- References to the renamed folders updated (`K8.runner.py`). Docs/comments only, no behaviour change.
+
 ## Delivered from the 2026-10-30 audit
 
 Part of the plugin image (`apk-plugins:local`) as `Plugin-MIDI`; reaches the running container on the next `up-stack.sh` of the plugins (needs owner).
