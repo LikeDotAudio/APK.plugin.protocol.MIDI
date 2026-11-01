@@ -1,6 +1,6 @@
 [package]
 name = "apkaudio-midi"
-version = "0.2.0"
+version = "2.0.0"
 edition = "2024"
 [dependencies]
 # The bus credentials policy (which environment variables carry them), shared
