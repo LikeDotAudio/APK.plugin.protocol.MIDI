@@ -17,8 +17,8 @@ summary = "Opens every MIDI port the host has, republishes each input message to
 # GET /status and GET /telemetry on 127.0.0.1:8201 INSIDE THE CONTAINER: this
 # plugin runs on `plugin-bridge` networking (it needs /dev/snd, not the LAN),
 # so its loopback is the container's own and NODE.BareMetal's supervisor on the
-# host cannot reach it — it reads `unknown` there until the plugin moves to
-# host networking or the port is published. `running` until the first packet,
+# host cannot reach it — it reads the counters in this plugin's own
+# incoming/telemetry tick instead (agent_supervision.serving_from_tick). `running` until the first packet,
 # `serving` after. A packet is what this agent hears from the MIDI subsystem:
 # one MIDI message taken from an input port (src/lib.rs, MidiAgent::attach's
 # midir input callback), or one change in the host's port set seen by the port
@@ -29,7 +29,7 @@ port = 8201
 
 [config]
 # Every key of config.ini's [midi] that code reads — all by apk-plugin-runner
-# (raise: module_raise; presence_*: presence::settings_from_config). `enabled`
-# is read by nothing and is counted in `unread_config_keys` (1) until a
-# reader exists or it goes.
-reads = ["raise", "presence_protocols", "presence_inactive_after_s"]
+# (raise: module_raise; presence_*: presence::settings_from_config).
+# `enabled` by apk-plugin-runner (module_enabled, ROAD-3478): `false` idles the
+# process — no agent starts — and it reads stub / "disabled in config".
+reads = ["raise", "enabled", "presence_protocols", "presence_inactive_after_s"]
