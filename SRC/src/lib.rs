@@ -380,6 +380,9 @@ impl MidiAgent {
                     &format!("APK.audio-Input-Connection-{}", i),
                     move |stamp, message, _| {
                         if message.is_empty() { return; }
+                        // TRAFFIC, counted for the loopback telemetry
+                        // (ROAD-3472): one MIDI message off an input port.
+                        apk_plugin_runner::loopback::packet_received();
 
                         let status = message[0];
                         let channel = status & 0x0F;
@@ -561,6 +564,19 @@ pub mod self_test;
 /// do, which is the exact seam `supervise` exists to expose. PLAN-1017.01.
 #[cfg(test)]
 mod tests {
+    /// The manifest the binary compiles in parses, declares the loopback port
+    /// and lists every key of config.ini's [midi] that code reads (ROAD-3472).
+    #[test]
+    fn the_compiled_in_manifest_parses_and_reads_every_config_key() {
+        let manifest = apkaudio_contracts::embedded_manifest!().expect("agent.toml parses");
+        assert_eq!(manifest.name, "midi");
+        assert_eq!(manifest.telemetry_port, 8201);
+        let config = apk_plugin_runner::ini_to_json(include_str!("../config.ini"));
+        let keys: Vec<&str> = config["midi"].as_object().unwrap().keys().map(String::as_str).collect();
+        // 1 = `enabled`, which nothing reads (see agent.toml [config]).
+        assert_eq!(manifest.unread_config_keys(keys), Some(1), "a [midi] key nothing reads");
+    }
+
     use super::*;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;

@@ -22,6 +22,10 @@ fn main() {
     // `APK.audio/System/Gui/Panels/midi-<Input|Output>-Dev<n>`; a retracted
     // port's empty `last_online` empties it.
     apk_plugin_runner::panel!("midi");
+    // The manifest compiled in (ROAD-3472): the runner serves `GET /status` /
+    // `GET /telemetry` on 127.0.0.1:8201 — `running` until the first MIDI
+    // message or port change, `serving` after.
+    apk_plugin_runner::__declare_manifest!("agent.toml");
     apk_plugin_runner::serve(
         apk_plugin_runner::Plugin {
             token: "midi",
@@ -41,6 +45,7 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
         Ok(runtime) => runtime,
         Err(why) => {
             eprintln!("🛑 [MIDI] no tokio runtime: {why}");
+            apk_plugin_runner::loopback::fatal(format!("no tokio runtime: {why}"));
             return;
         }
     };
@@ -119,6 +124,9 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
                     if ports.is_empty() && previous.is_none() {
                         return;
                     }
+                    // TRAFFIC, counted for the loopback telemetry (ROAD-3472):
+                    // the host's port set changed — a port appeared or left.
+                    apk_plugin_runner::loopback::packet_received();
                     // `publish_devices_mqtt` opens a client and sleeps half a
                     // second to flush it, so it does not run on a tokio worker.
                     let (host, port) = (dev_host.clone(), dev_port);
@@ -146,7 +154,13 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
             apk_plugin_runner::tick();
             let midi_event = match tokio::time::timeout(PUMP_WAKE, midi_rx.recv()).await {
                 Ok(Some(event)) => event,
-                Ok(None) => break,
+                Ok(None) => {
+                    // The port supervisor dropped its sender: no MIDI will
+                    // arrive again. Declared before the bridge returns.
+                    eprintln!("🛑 [MIDI] the port supervisor ended");
+                    apk_plugin_runner::loopback::fatal("the MIDI port supervisor ended");
+                    break;
+                }
                 Err(_) => continue,
             };
             let Some(port_idx) = midi_event.value.get("port_index").and_then(|v| v.as_u64()) else {

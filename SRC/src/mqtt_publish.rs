@@ -182,10 +182,10 @@ pub fn publish_devices_mqtt(
     for (i, name) in inputs.iter().enumerate() {
         println!("     ✅ Identified & Published Input: {}", name);
         let topics = port_attribute_topics(base_topic, true, i);
-        let _ = client.publish(topics[0].clone(), QoS::AtLeastOnce, true, name.as_bytes());
-        let _ = client.publish(topics[1].clone(), QoS::AtLeastOnce, true, "input".as_bytes());
-        let _ = client.publish(topics[2].clone(), QoS::AtLeastOnce, true, "");
-        let _ = client.publish(topics[3].clone(), QoS::AtLeastOnce, true, apkaudio_contracts::presence::ONLINE_NOW.as_bytes());
+        apk_plugin_runner::loopback::published(client.publish(topics[0].clone(), QoS::AtLeastOnce, true, name.as_bytes()).is_ok());
+        apk_plugin_runner::loopback::published(client.publish(topics[1].clone(), QoS::AtLeastOnce, true, "input".as_bytes()).is_ok());
+        apk_plugin_runner::loopback::published(client.publish(topics[2].clone(), QoS::AtLeastOnce, true, "").is_ok());
+        apk_plugin_runner::loopback::published(client.publish(topics[3].clone(), QoS::AtLeastOnce, true, apkaudio_contracts::presence::ONLINE_NOW.as_bytes()).is_ok());
         count += 4;
     }
 
@@ -193,10 +193,10 @@ pub fn publish_devices_mqtt(
     for (i, name) in outputs.iter().enumerate() {
         println!("     ✅ Identified & Published Output: {}", name);
         let topics = port_attribute_topics(base_topic, false, i);
-        let _ = client.publish(topics[0].clone(), QoS::AtLeastOnce, true, name.as_bytes());
-        let _ = client.publish(topics[1].clone(), QoS::AtLeastOnce, true, "output".as_bytes());
-        let _ = client.publish(topics[2].clone(), QoS::AtLeastOnce, true, "");
-        let _ = client.publish(topics[3].clone(), QoS::AtLeastOnce, true, apkaudio_contracts::presence::ONLINE_NOW.as_bytes());
+        apk_plugin_runner::loopback::published(client.publish(topics[0].clone(), QoS::AtLeastOnce, true, name.as_bytes()).is_ok());
+        apk_plugin_runner::loopback::published(client.publish(topics[1].clone(), QoS::AtLeastOnce, true, "output".as_bytes()).is_ok());
+        apk_plugin_runner::loopback::published(client.publish(topics[2].clone(), QoS::AtLeastOnce, true, "").is_ok());
+        apk_plugin_runner::loopback::published(client.publish(topics[3].clone(), QoS::AtLeastOnce, true, apkaudio_contracts::presence::ONLINE_NOW.as_bytes()).is_ok());
         count += 4;
     }
 
@@ -213,7 +213,7 @@ pub fn publish_devices_mqtt(
             // Zero-length AND retained: an empty payload with `retain` clears
             // the broker's copy. Sent without retain it would be an ordinary
             // empty message and the stale one would still be there.
-            let _ = client.publish(topic, QoS::AtLeastOnce, true, Vec::new());
+            apk_plugin_runner::loopback::published(client.publish(topic, QoS::AtLeastOnce, true, Vec::new()).is_ok());
             count += 1;
         }
         // The index a port no longer reaches loses its presence link too, or a

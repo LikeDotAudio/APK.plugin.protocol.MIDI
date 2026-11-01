@@ -1,0 +1,35 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+#
+# WHAT THIS AGENT IS, compiled into apk-midi by
+# `apk_plugin_runner::__declare_manifest!("agent.toml")` in src/bin/apk-midi.rs
+# (apkaudio_contracts::embedded_manifest!, ROAD-3472). Not read at run time:
+# the image carries the binary, not this file.
+
+[agent]
+name = "midi"
+kind = "protocol"
+title = "MIDI bridge: ports in, MQTT out and back"
+status = "live"
+summary = "Opens every MIDI port the host has, republishes each input message to the bus and plays …/midi/Device/Output/# back out to the ports; one retained device family per port."
+
+[telemetry]
+# GET /status and GET /telemetry on 127.0.0.1:8201 INSIDE THE CONTAINER: this
+# plugin runs on `plugin-bridge` networking (it needs /dev/snd, not the LAN),
+# so its loopback is the container's own and NODE.BareMetal's supervisor on the
+# host cannot reach it — it reads `unknown` there until the plugin moves to
+# host networking or the port is published. `running` until the first packet,
+# `serving` after. A packet is what this agent hears from the MIDI subsystem:
+# one MIDI message taken from an input port (src/lib.rs, MidiAgent::attach's
+# midir input callback), or one change in the host's port set seen by the port
+# supervisor, the first non-empty enumeration included (src/bin/apk-midi.rs,
+# the start_with callback). The supervisor's timed re-enumeration that finds
+# nothing changed is not a packet. APK_TELEMETRY_PORT moves it; 0 turns it off.
+port = 8201
+
+[config]
+# Every key of config.ini's [midi] that code reads — all by apk-plugin-runner
+# (raise: module_raise; presence_*: presence::settings_from_config). `enabled`
+# is read by nothing and is counted in `unread_config_keys` (1) until a
+# reader exists or it goes.
+reads = ["raise", "presence_protocols", "presence_inactive_after_s"]
