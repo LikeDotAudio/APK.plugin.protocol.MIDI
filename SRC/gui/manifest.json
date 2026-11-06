@@ -6,6 +6,12 @@
   },
   "midi": {
     "tab": "10_MIDI",
-    "tree": "7_Device_Consoles"
+    "tree": "7_Device_Consoles",
+    "bim": {
+      "part": "protocol/midi",
+      "models": {
+        "midiport": "unidentified/midi-port"
+      }
+    }
   }
 }
