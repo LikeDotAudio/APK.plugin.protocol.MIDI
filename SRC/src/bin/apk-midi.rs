@@ -44,7 +44,7 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
     let runtime = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
         Ok(runtime) => runtime,
         Err(why) => {
-            eprintln!("🛑 [MIDI] no tokio runtime: {why}");
+            apk_plugin_runner::elog!(error, "🛑 [MIDI] no tokio runtime: {why}");
             apk_plugin_runner::loopback::fatal(format!("no tokio runtime: {why}"));
             return;
         }
@@ -72,7 +72,7 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
         for notification in apk_plugin_runner::session::paced("midi:listener", &mut mqtt_connection) {
             if let rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) = &notification {
                 if let Err(why) = subscriber.try_subscribe(midi_out.as_str(), rumqttc::QoS::AtLeastOnce) {
-                    eprintln!("🎹❌ [MIDI AGENT] could not subscribe to {midi_out} -- {why}; \
+                    apk_plugin_runner::elog!(error, "🎹❌ [MIDI AGENT] could not subscribe to {midi_out} -- {why}; \
                                MIDI OUTPUT is deaf until the next connect, input still republishes.");
                 }
             }
@@ -157,7 +157,7 @@ fn run_midi_bridge(mqtt_host: &str, mqtt_port: u16) {
                 Ok(None) => {
                     // The port supervisor dropped its sender: no MIDI will
                     // arrive again. Declared before the bridge returns.
-                    eprintln!("🛑 [MIDI] the port supervisor ended");
+                    apk_plugin_runner::elog!(error, "🛑 [MIDI] the port supervisor ended");
                     apk_plugin_runner::loopback::fatal("the MIDI port supervisor ended");
                     break;
                 }

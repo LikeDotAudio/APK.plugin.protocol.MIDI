@@ -240,7 +240,7 @@ impl MidiAgent {
                     // watcher consulting a sentence about MQTT credentials to
                     // learn when it may print. PLAN-3303.01.
                     if retry.is_news(&reason, &mut last_reason) {
-                        eprintln!("🎹❌ [MIDI AGENT] {reason} — asking again in {:?}", retry.wait);
+                        apk_plugin_runner::elog!(error, "🎹❌ [MIDI AGENT] {reason} — asking again in {:?}", retry.wait);
                     }
                     retry.wait
                 }
@@ -289,7 +289,7 @@ impl MidiAgent {
                                 // place. Left as a plain change-latch on
                                 // purpose. PLAN-3303.01.
                                 if last_reason.as_deref() != Some(reason.as_str()) {
-                                    eprintln!("🎹⚠️ [MIDI AGENT] {reason}");
+                                    apk_plugin_runner::elog!(warn, "🎹⚠️ [MIDI AGENT] {reason}");
                                 }
                                 last_reason = Some(reason);
                                 attach_failed = true;
