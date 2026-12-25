@@ -1,0 +1,67 @@
+# PLUGIN.MIDI contracts
+
+← [Standards and Protocols](INDEX.md) · [Wiki home](../README.md) · [Repo README](../../README.md)
+
+Every contract that this code keeps. Paths are under `SRC/`. The message grammar is `vectors/midi_wire.json` (version 1), shared by the tests and the tester.
+
+## Input (published, not retained)
+
+Root: `APK.audio/System/Protocols/midi/Device` (`src/lib.rs:535`).
+
+| Topic under `Input/Dev<n>/` | MIDI status | Payload |
+|---|---|---|
+| `Channel<c>/Note/<note>` | 0x90, 0x80 | velocity; 0 = released |
+| `Channel<c>/ControlChange/<cc>` | 0xB0 | value |
+| `Channel<c>/ProgramChange` | 0xC0 | program |
+| `Channel<c>/PitchBend` | 0xE0 | 0 to 16383, 14-bit |
+| `Channel<c>/Raw/<status>` | other | first data byte |
+| `SysEx` | 0xF0 | hexadecimal text of the whole message |
+
+`c` is 1 to 16 (`src/wire.rs`, `input_message`).
+
+## Output (subscribed)
+
+`Output/Dev<n>/…` takes the same paths for `Note`, `ControlChange`, `ProgramChange`, `PitchBend` and `SysEx`. A topic or payload that names no message is refused (`src/wire.rs`, `output_message`; vectors with `refused`).
+
+## Port family (retained)
+
+`…/Device/{Input,Output}/Dev<n>/{name, type, Read|Write, last_online}`. `last_online` is `-1` while the port exists (`src/mqtt_publish.rs:18`). A port that goes away gets an empty retained payload on each leaf.
+
+## Re-sight and supervision
+
+The port set is enumerated again on a timer; a publish happens only on a change (`src/lib.rs:15`). Ports are re-sighted every 30 s (`src/mqtt_publish.rs:324`).
+
+## Device paths
+
+`/dev/snd`, group `audio` (`Docker/docker-compose.yml`). The plugin runs on the bridge network and reaches the broker as `broker`.
+
+## Configuration keys (`config.ini`, `[midi]`)
+
+`raise` = `on-sighting`, `enabled`, `presence_protocols` = `midi`, `presence_inactive_after_s` = 0. There are no port keys.
+
+## Command line of the tester
+
+`midi_tester.py list | listen | send [--port N] [--channel C] (--note N --velocity V | --cc N --value V | --sysex HEX)`. Environment: `MQTT_HOST`, `MQTT_PORT`, `APK_MQTT_USERNAME`, `APK_MQTT_PASSWORD`.
+
+## Shared runner contracts
+
+The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). The runner keeps these contracts for this module. File paths are those of the monorepo engine tree.
+
+| Contract | Value | Kept by |
+|---|---|---|
+| Broker | `MQTT_HOST`, `MQTT_PORT`, `APK_MQTT_USERNAME`, `APK_MQTT_PASSWORD` | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:363` (usage text), `Docker/plugin-base.yml` |
+| Config, retained | `APK.audio/System/Protocols/midi/config` (the compiled-in `config.ini` as JSON), `/status` = `online`, `/host` on a broker the bench owns | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:181` |
+| Last will, retained | `APK.audio/System/Protocols/midi/incoming/state` = `unavailable` | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:36` |
+| Tick | `APK.audio/System/Protocols/midi/incoming/telemetry`: `uptime_s`, `pid`, `last_tick_age_s`, `image_rev`, `counters` | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:409` |
+| API description | `APK.audio/System/Protocols/midi/incoming/api` (retained); asked again on `APK.audio/System/Protocols/midi/outgoing/api_get` | `DISCOVERY.Engine/SRC/RUNNER/src/api.rs:262`, `wire.rs:152` |
+| Self test | `APK.audio/System/Protocols/midi/outgoing/selftest` and `/outgoing/selftest_run`; the result comes back in the `incoming/` family | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:159`, `wire.rs:337` |
+| Override | `APK_PLUGIN_CONFIG` = a `config.ini` file that replaces the compiled-in one | `DISCOVERY.Engine/SRC/RUNNER/src/group.rs:34` |
+| Watchdog | `APK_PLUGIN_STALL_SECS` (default 120), `APK_PLUGIN_DRAIN_SECS` (default 8), `APK_POD` | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:369` |
+| Command line | no arguments runs; `--help`, `--version` print and exit; anything else exits 2 | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:355` |
+| Disable | `enabled = false` in the module section: the process idles and reports `stub`, "disabled in config" | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:446` |
+| Health check | `apk-plugin-health` reads the file the tick writes | `DISCOVERY.Engine/Docker/plugin-base.yml` |
+| Loopback telemetry | `GET /status` and `GET /telemetry` on `127.0.0.1:8201`; `APK_TELEMETRY_PORT` moves it, `0` turns it off | `SRC` `agent.toml` `[telemetry]`, `DISCOVERY.Engine/SRC/RUNNER/src/loopback.rs:53` |
+| Presence, retained | `APK.audio/Discovery/midi/{deviceId}`, plus a `presence_topic` leaf beside each device | `DISCOVERY.Engine/SRC/RUNNER/src/presence/mod.rs:4` |
+| Device panels, retained | `APK.audio/System/Gui/Panels/<key>`, built from `gui/manifest.json` and its template | `DISCOVERY.Engine/SRC/RUNNER/src/panels.rs:92` |
+
+*Part of APK.audio. MIT Licence.*
