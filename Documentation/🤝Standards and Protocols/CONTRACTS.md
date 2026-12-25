@@ -64,4 +64,27 @@ The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). Th
 | Presence, retained | `APK.audio/Discovery/midi/{deviceId}`, plus a `presence_topic` leaf beside each device | `DISCOVERY.Engine/SRC/RUNNER/src/presence/mod.rs:4` |
 | Device panels, retained | `APK.audio/System/Gui/Panels/<key>`, built from `gui/manifest.json` and its template | `DISCOVERY.Engine/SRC/RUNNER/src/panels.rs:92` |
 
+## Other options of the tester
+
+`--program N`, `--bend 0..16383` (8192 is the centre) and `--seconds S` (default 2.0, the time that `list` collects retained ports) (`SRC/Test/midi_tester.py:74`).
+
+## Exported name and topic rules
+
+| Item | Contract | Kept by |
+|---|---|---|
+| `mapper::sanitized_identifier` | a port name to one topic level: cut at `:`, other characters to `_`, lower case; `unknown` or `unknown_device` when empty | `src/mapper.rs:23` |
+| `mapper::topic_and_value` | builds `APK.audio/MIDI/{device}/ch{0..15}/{cc<n>\|note<n>\|type}`; a note off carries 0. The function is exported and tested. No code in this plugin publishes this family | `src/mapper.rs:52` |
+| `mapper::first_number` | the first digits in a topic level, else 0 | `src/mapper.rs:67` |
+
+## Panel manifest
+
+`gui/manifest.json` declares the family `midi`: `tab` `10_MIDI`, `tree` `7_Device_Consoles`, `bim.part` `protocol/midi`. The template is `gui/midi/midi.json`.
+
+## Log lines and problem records (shared runner)
+
+| Topic | Direction | Retained | Content | Kept by (engine tree) |
+|---|---|---|---|---|
+| `APK.audio/System/Log/midi/{level}` | publish | no | contract `LogLine`: every line the runner or `elog!` prints | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:5`, `:273` |
+| `APK.audio/System/Problems/midi/{key}` | publish, clear | yes | contract `ProblemRecord`: raised while a fault lasts | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:177`, `:185` |
+
 *Part of APK.audio. MIT Licence.*
