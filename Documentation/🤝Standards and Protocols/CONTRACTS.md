@@ -87,4 +87,14 @@ The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). Th
 | `APK.audio/System/Log/midi/{level}` | publish | no | contract `LogLine`: every line the runner or `elog!` prints | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:5`, `:273` |
 | `APK.audio/System/Problems/midi/{key}` | publish, clear | yes | contract `ProblemRecord`: raised while a fault lasts | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:177`, `:185` |
 
+## Names in the source that are not contracts
+
+The source holds these names. Each one is not a contract, for the reason given.
+
+| Name | File and line | Why |
+|---|---|---|
+| `APK.audio/MIDI/nanokontrol2/ch0/cc7` | `SRC/src/mapper.rs:86` | test value in unit test code: instance of pattern `APK.audio/MIDI/{device}/ch{0..15}/{cc<n>\|note<n>\|type}` |
+| `APK.audio/MIDI/keystep/ch3/note60` | `SRC/src/mapper.rs:94` | test value in unit test code: instance of pattern `APK.audio/MIDI/{device}/ch{0..15}/{cc<n>\|note<n>\|type}` |
+| `APK.audio/MIDI/keystep/ch1/Aftertouch` | `SRC/src/mapper.rs:102` | test value in unit test code: instance of pattern `APK.audio/MIDI/{device}/ch{0..15}/{cc<n>\|note<n>\|type}` |
+
 *Part of APK.audio. MIT Licence.*
