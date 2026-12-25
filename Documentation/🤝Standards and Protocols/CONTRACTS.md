@@ -29,7 +29,7 @@ Root: `APK.audio/System/Protocols/midi/Device` (`src/lib.rs:535`).
 
 ## Re-sight and supervision
 
-The port set is enumerated again on a timer; a publish happens only on a change (`src/lib.rs:15`). Ports are re-sighted every 30 s (`src/mqtt_publish.rs:324`).
+The port set is enumerated again on a timer; a publish happens only on a change (`src/lib.rs:16-21`). Ports are re-sighted every 30 s (`src/mqtt_publish.rs:324`).
 
 ## Device paths
 
@@ -96,5 +96,29 @@ The source holds these names. Each one is not a contract, for the reason given.
 | `APK.audio/MIDI/nanokontrol2/ch0/cc7` | `SRC/src/mapper.rs:86` | test value in unit test code: instance of pattern `APK.audio/MIDI/{device}/ch{0..15}/{cc<n>\|note<n>\|type}` |
 | `APK.audio/MIDI/keystep/ch3/note60` | `SRC/src/mapper.rs:94` | test value in unit test code: instance of pattern `APK.audio/MIDI/{device}/ch{0..15}/{cc<n>\|note<n>\|type}` |
 | `APK.audio/MIDI/keystep/ch1/Aftertouch` | `SRC/src/mapper.rs:102` | test value in unit test code: instance of pattern `APK.audio/MIDI/{device}/ch{0..15}/{cc<n>\|note<n>\|type}` |
+
+## Additions from the line-by-line audit
+
+Paths follow the convention at the top of this page.
+
+### Bus and ALSA details
+
+| Contract | Detail | Kept at |
+|---|---|---|
+| Port family topics | `…/Device/{Input,Output}/Dev<n>/…`, retained, QoS 1 | `src/mqtt_publish.rs:18-33`, `:185-216` |
+| Output subscription | `…/Device/Output/#`, QoS 1; SysEx text must be `F0 … F7` | `src/bin/apk-midi.rs:65-74`, `src/wire.rs:51-110` |
+| ALSA client names | `APK.audio MIDI …`; own ports are not listed | `src/lib.rs:56-77`, `:361`, `:427` |
+| Presence | classes `MIDI Interface`, `MIDI Destination`, `MIDI Source`; `extra.midi{direction, port_index, ports}` | `src/mqtt_publish.rs:246-295` |
+| Container | `/dev/snd`, group `audio`, profile `control`, `Plugin-MIDI` | `Docker/docker-compose.yml` |
+
+## Audit coverage
+
+**Read line by line** (15 files): `.gitignore`, `Docker/docker-compose.yml`, `SRC/Cargo.toml`, `SRC/Test/midi_tester.py`, `SRC/agent.toml`, `SRC/config.ini`, `SRC/gui/manifest.json`, `SRC/src/bin/apk-midi.rs`, `SRC/src/lib.rs`, `SRC/src/mapper.rs`, `SRC/src/mqtt_publish.rs`, `SRC/src/scan.rs`, `SRC/src/self_test.rs`, `SRC/src/wire.rs`, `SRC/vectors/midi_wire.json`.
+
+Limit of that reading: blank lines, comment-only `//` lines, lines that hold only a closing bracket, and inline `#[cfg(test)]` modules were left out. A line was cut at 300 characters.
+
+**Scanned by script only** for widget types and topics: `SRC/gui/midi/midi.json`.
+
+**Not read:** `.github/workflows/ci.yml`.
 
 *Part of APK.audio. MIT Licence.*
